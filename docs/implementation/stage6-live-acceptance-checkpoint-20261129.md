@@ -1,0 +1,22 @@
+# Stage 6 live acceptance checkpoint — 2026-11-29
+
+Scope: Development only. Main revision 52efd16d8a4833d0b5d1d1830c78d7e866931fe6. The frozen backlog, Stage 4 transfer and approved product decisions remain authoritative. This checkpoint does not constitute GO.
+
+## Evidence
+- PR #111 aligned the merchant web export with production bundle mode while retaining Development services. Run [46199558143](https://github.com/Musnad-Tech-Official/wow-platform/actions/runs/46199558143) completed 8 applicable jobs successfully; lockfile-only job skipped. Authenticated job 141148952052 passed distinct real Clerk OTP sessions, profile isolation, actual business/branch RLS, unauthorized branch denial, evidence-required gate, merchant dashboard/offers UI, and non-admin W07 denial. The optional reviewer, Storage and screenshot modes were not run. OTP is not social OAuth acceptance.
+- Read-only Development inventory: 13 users, 3 businesses, 0 offers, 0 Storage objects, 0 public buckets, 0 ordinary public tables without RLS. No database changes made.
+- Storage policies: three SELECT and one INSERT; no DELETE policy on storage.objects. Existing optional upload test assumes owner DELETE cleanup, so keep disabled until an exact-key operator-controlled Storage API cleanup mechanism is verified. Do not add broad DELETE grants or remove rows directly from storage.objects.
+- Security advisor: 23 RLS-enabled tables without policies; independently checked all 23 have no direct SELECT/INSERT/UPDATE/DELETE privilege for anon or authenticated. Five anon-executable SECURITY DEFINER functions are public read wrappers with empty search_path; reviewed their private implementation definitions for public visibility filtering and category/search constraints. Read-only SQL under anon: 5/5 checks passed (nonpublic QA business hidden, missing offer hidden, missing media empty, categories array, search items array). This is not full public-content acceptance. Advisor also reports 19 authenticated-executable SECURITY DEFINER functions (includes the five public wrappers); remaining per-function authorization review and role HTTP tests required.
+- Performance advisor still reports 41 unindexed FK findings, RLS InitPlan findings, unused indexes. No blanket indexing or policy rewrite; use previous measured Stage 6 benchmark and continue representative workload/write-cost tests.
+
+## Consolidated outstanding gates
+1. Real browser account switching, logout, history, reload, cache isolation, two businesses, signed responsive coverage at all 13 widths. Existing OTP baseline PASS; expanded coverage NOT_RUN.
+2. W06/W07 authorized reviewer and conflict/denial tests, remaining role matrix, dedicated scoped fixture and verified revocation. Existing candidate stays non-admin until separate safe provisioning. No permanent elevated roles.
+3. Actual Storage HTTP upload/list/read/sign/expiry/denial and exact-key cleanup. BLOCKED on safe cleanup and scoped reviewer setup. Never publish real-session artifacts while repository is public.
+4. W00–W09 full journeys including customer and merchant operations and admin decisions; performance AUD-012/040; responsive/theming/RTL/accessibility reference acceptance; native device builds and actual physical Android/iOS testing. NOT_RUN or PARTIAL according to prior acceptance register.
+5. Google/Facebook return/cancel/recovery/linking and subject preservation; separate from OTP. Do not disable legacy factors before validation.
+6. Stage 7 preflight: all three app.json files currently use web.output=single, no explicit iOS bundleIdentifier, Android package, or EAS project ID. No eas.json found in repository tree. Final identifiers, Expo organization/project ownership, hosting/domain, production service configuration, webhook verification, signed builds, backup/restore, monitoring and rollback must be verified and approved before production changes. No production deployment performed.
+7. Stage 8: evidence reconciliation, explicit acceptance, release decision. NO-GO until mandatory gates pass.
+
+## Execution boundary
+The protected live workflow remains main-only and manually dispatched. No credentials, session artifacts, privileged grants or production mutations in this checkpoint. The successful baseline must not be reclassified as full acceptance. Keep PASS/FAIL/BLOCKED/NOT_RUN with revision and actual evidence; do not merge unverified implementation changes or relax assertions to pass CI.
