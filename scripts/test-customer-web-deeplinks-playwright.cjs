@@ -168,3 +168,40 @@ test('Stage 6: Customer welcome at all agreed responsive boundaries and reload',
   assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });
+
+
+test('Stage 6: real customer onboarding, access, sign-in modes and recovery navigation at contract widths', async () => {
+ const {checkResponsiveWidths}=require('./lib/stage6-responsive-check.cjs');
+ const context=await browser.newContext({viewport:{width:390,height:900}});
+ const page=await context.newPage();
+ const errors=[];
+ page.on('pageerror',()=>errors.push('browser exception'));
+ try {
+  await page.goto(origin+'/welcome',{waitUntil:'domcontentloaded'});
+  await page.getByRole('button',{name:'التالي ←',exact:true}).click();
+  await page.getByRole('button',{name:'ابدأ الآن ←',exact:true}).click();
+  await page.waitForURL(url=>url.pathname==='/access',{timeout:20000});
+  const signIn=page.getByRole('button',{name:'تسجيل الدخول',exact:true});
+  await checkResponsiveWidths(page,signIn,'Customer access');
+  await signIn.click();
+  await page.waitForURL(url=>url.pathname==='/sign-in',{timeout:20000});
+  const google=page.getByRole('button',{name:'المتابعة باستخدام Google',exact:true});
+  await checkResponsiveWidths(page,google,'Customer sign-in');
+  await page.getByRole('button',{name:'المتابعة باستخدام Facebook',exact:true}).waitFor();
+  await page.getByRole('button',{name:'الانتقال لإنشاء حساب',exact:true}).click();
+  await checkResponsiveWidths(page,page.getByRole('button',{name:'التسجيل بواسطة Google',exact:true}),'Customer sign-up mode');
+  await page.getByRole('button',{name:'التسجيل بواسطة Facebook',exact:true}).waitFor();
+  await page.getByRole('button',{name:'الانتقال لتسجيل الدخول',exact:true}).click();
+  await page.getByRole('button',{name:'مساعدة في استعادة الوصول إلى الحساب',exact:true}).click();
+  await page.waitForURL(url=>url.pathname==='/recovery',{timeout:20000});
+  const retry=page.getByRole('button',{name:'إعادة المحاولة عبر Google',exact:true});
+  await checkResponsiveWidths(page,retry,'Customer recovery');
+  await page.getByRole('button',{name:'إعادة المحاولة عبر Facebook',exact:true}).waitFor();
+  await page.reload({waitUntil:'domcontentloaded'});
+  await retry.waitFor({timeout:20000});
+  await page.getByRole('button',{name:'رجوع',exact:true}).click();
+  await page.waitForURL(url=>url.pathname==='/sign-in',{timeout:20000});
+  await google.waitFor({timeout:20000});
+  assert.deepEqual(errors,[]);
+ } finally {await context.close();}
+});
