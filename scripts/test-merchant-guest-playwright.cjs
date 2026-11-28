@@ -219,7 +219,10 @@ for (const [pathname, expected, name] of previewScreens) {
       url.searchParams.set('preview', '1');
       url.searchParams.set('businessId', 'dev-synthetic-business-uuid');
       await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-      await page.getByText(expected, { exact: false }).first().waitFor({ timeout: 20_000 });
+      const ready = page.getByText(expected, { exact: false }).first();
+      await ready.waitFor({ timeout: 20_000 });
+      const {checkResponsiveWidths}=require('./lib/stage6-responsive-check.cjs');
+      await checkResponsiveWidths(page, ready, name + ' development fixture');
       assert.deepEqual(unintendedWrites, [], 'Synthetic preview attempted a cloud mutation.');
       assert.deepEqual(runtimeErrors, [], 'Preview browser runtime errors.');
     } finally {
