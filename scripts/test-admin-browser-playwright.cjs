@@ -174,6 +174,24 @@ async function main() {
         assert.deepEqual(errors,[]);
       }finally{await page.close();}
     }
+    // Stage 6: development fixtures supplement (never replace) signed-admin acceptance.
+    if (!production) {
+      const {checkResponsiveWidths}=require('./lib/stage6-responsive-check.cjs');
+      for (const [route, label, name] of [
+        ['/?preview=adm02','نظرة واضحة على ما يحتاج إجراء','Admin dashboard fixture'],
+        ['/roles?preview=adm14','المشرفون وأدوار الإدارة','Admin roles fixture'],
+      ]) {
+        const page=await browser.newPage({viewport:{width:320,height:900}});
+        const errors=[];
+        page.on('pageerror',()=>errors.push('browser exception'));
+        try {
+          const response=await page.goto(base+route,{waitUntil:'domcontentloaded'});
+          assert.equal(response?.status(),200);
+          await checkResponsiveWidths(page,page.getByText(label,{exact:false}).first(),name);
+          assert.deepEqual(errors,[]);
+        } finally {await page.close();}
+      }
+    }
     // AUD-039: visual manual/system theme state matches the saved preference,
     // including reloads and live OS preference changes in Chromium.
     if (!production) {
