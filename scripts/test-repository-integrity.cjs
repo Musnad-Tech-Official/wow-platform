@@ -148,3 +148,28 @@ test('API TypeScript test harnesses resolve RN 0.88 package exports with Node16'
       file + ': never restore deprecated Node10 resolution');
   }
 });
+
+
+test('Stage 7 preflight reports missing and duplicate release configuration without inventing values', () => {
+  const {evaluateReleaseConfig,loadConfigs}=require('./check-release-config.cjs');
+  const names=['customer','merchant','admin'];
+  const configs=Object.fromEntries(names.map((name,i)=>[name,{
+    expo:{scheme:name,android:{package:'com.example.'+name},ios:{bundleIdentifier:'com.example.'+name},
+      extra:{eas:{projectId:'11111111-2222-4333-8444-55555555555'+i}},web:{output:'single'}},
+    eas:{build:{production:{}}}
+  }]));
+  const complete=evaluateReleaseConfig(configs);
+  assert.equal(complete.length,18);
+  assert(complete.every(row=>row.status==='PASS'));
+  configs.merchant.expo.android.package=configs.customer.expo.android.package;
+  configs.admin.eas=null;
+  delete configs.admin.expo.extra;
+  const incomplete=evaluateReleaseConfig(configs);
+  assert.equal(incomplete.filter(row=>row.status==='FAIL').length,2);
+  assert.equal(incomplete.filter(row=>row.status==='BLOCKED').length,2);
+  const actual=evaluateReleaseConfig(loadConfigs(root));
+  assert.equal(actual.length,18);
+  assert(actual.every(row=>['PASS','BLOCKED','FAIL'].includes(row.status)));
+  // Development CI may pass while release prerequisites are still blocked.
+  console.log('Stage 7 static release inventory:', actual.map(row=>row.app+'/'+row.check+'='+row.status).join(', '));
+});
