@@ -186,7 +186,7 @@ jobs:
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: Export real merchant web application
-        run: pnpm --filter merchant exec expo export -p web --dev --output-dir "$RUNNER_TEMP/wow-merchant-web"
+        run: pnpm --filter merchant exec expo export -p web --output-dir "$RUNNER_TEMP/wow-merchant-web"
       - name: Export real Admin web application for W06 live Clerk review
         if: env.WOW_E2E_CAPTURE_ADMIN_VIEWS == 'true' || env.WOW_E2E_CAPTURE_W07 == 'true'
         run: pnpm --filter admin exec expo export -p web --dev --output-dir "$RUNNER_TEMP/wow-admin-web"
