@@ -22,10 +22,11 @@ async function storageError(response){
  const message=String(data?.message??'').toLowerCase();
  const missing=['nosuchkey','notfound','objectnotfound','resourcenotfound'].includes(raw)
    || (Number(data?.statusCode??data?.httpStatusCode)===404 && /object|resource|key/.test(message));
- const expired=/expired|expiration/.test(message)||['jwtexpired','tokenexpired','expiredtoken'].includes(raw);
+ const expired=/expired|expiration|\bexp\b.{0,30}timestamp check failed/.test(message)||['jwtexpired','tokenexpired','expiredtoken'].includes(raw);
  const forbidden=['accessdenied','unauthorized','forbidden','permissiondenied'].includes(raw);
  const conflict=['alreadyexists','resourcealreadyexists','keyalreadyexists','assetalreadyexists','duplicate'].includes(raw)||/already exists/.test(message);
- return {missing,expired,forbidden,conflict};
+ const authRequired=['invalidjwt','missingjwt','missingauthorization','unauthenticated'].includes(raw)||/missing (authorization|jwt)|authorization header is required/.test(message);
+ return {missing,expired,forbidden,conflict,authRequired};
 }
 async function verifyRetainedStorage({project,business,owner,request,download,reviewer=false,sleep=ms=>new Promise(r=>setTimeout(r,ms))}){
  const key=retainedKey(project,business,owner);
@@ -40,17 +41,17 @@ async function verifyRetainedStorage({project,business,owner,request,download,re
   assert.equal(response.ok,true,label+' HTTP '+response.status);
   assert.ok((await body(response)).equals(PDF),label+' unexpected bytes');
  };
- async function denied(response,label,{expiry=false}={}){
+ async function denied(response,label,{expiry=false,guest=false}={}){
   assert.equal(response.ok,false,label+' unexpectedly allowed');
   const detail=await storageError(response);
   const expected=expiry
     ? ([400,401,403].includes(response.status)&&detail.expired)
-    : ([401,403,404].includes(response.status)||(response.status===400&&(detail.missing||detail.forbidden)));
+    : ([401,403,404].includes(response.status)||(response.status===400&&(detail.missing||detail.forbidden||(guest&&detail.authRequired))));
   assert.ok(expected,label+' unexpected denial HTTP '+response.status);
  }
  async function hiddenList(actor){
   const response=await list(actor);
-  if(!response.ok){await denied(response,actor+' listing');return;}
+  if(!response.ok){await denied(response,actor+' listing',{guest:actor==='guest'});return;}
   const entries=await response.json();
   assert.ok(Array.isArray(entries),actor+' list result not an array');
   assert.equal(entries.length,0,actor+' listing exposed entries');
@@ -81,14 +82,14 @@ async function verifyRetainedStorage({project,business,owner,request,download,re
  const failed=[];
  async function check(label,fn){
   try{await fn();console.log('PASS: Storage '+label);}
-  catch(error){failed.push(label);console.log('FAIL: Storage '+label+' ['+(error?.code==='ERR_ASSERTION'?'assertion':'runtime')+']');}
+  catch(error){failed.push(label);const status=String(error?.message??'').match(/HTTP (\d{3})\b/)?.[1];console.log('FAIL: Storage '+label+' ['+(error?.code==='ERR_ASSERTION'?'assertion':'runtime')+(status?' HTTP '+status:'')+']');}
  }
  for(const actor of ['owner','nonowner','candidate','guest'])await check(actor+' listing hidden',()=>hiddenList(actor));
  await check('nonowner exact read denied',async()=>denied(await get('nonowner'),'Unrelated read'));
  await check('nonowner signing denied',async()=>denied(await sign('nonowner',30),'Unrelated signing'));
- await check('guest public read denied',async()=>denied(await request('guest',base+'public/'+BUCKET+'/'+key,{method:'GET'}),'Guest public URL'));
- await check('guest authenticated read denied',async()=>denied(await get('guest'),'Guest authenticated read'));
- await check('guest signing denied',async()=>denied(await sign('guest',30),'Guest signing'));
+ await check('guest public read denied',async()=>denied(await request('guest',base+'public/'+BUCKET+'/'+key,{method:'GET'}),'Guest public URL',{guest:true}));
+ await check('guest authenticated read denied',async()=>denied(await get('guest'),'Guest authenticated read',{guest:true}));
+ await check('guest signing denied',async()=>denied(await sign('guest',30),'Guest signing',{guest:true}));
  if(reviewer){
   await check('reviewer exact read',async()=>exact(await get('candidate'),'Reviewer read'));
   await check('reviewer signed download',async()=>exact(await download(await signed('candidate',30)),'Reviewer signed download'));
