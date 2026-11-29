@@ -1,5 +1,5 @@
 'use strict';
-// Dedicated Clerk Development test accounts only. Real OTP, real JWT, read-only Supabase.
+// Dedicated Clerk Development test accounts only. Real OTP, real JWT, scoped Development test fixture.
 // No bearer tokens, cookie jars or session headers must be logged.
 const { test }=require('node:test');
 const assert=require('node:assert/strict');
@@ -7,7 +7,6 @@ const fs=require('node:fs');
 const http=require('node:http');
 const path=require('node:path');
 const {chromium}=require('playwright');
-const {resolveStorageSignedUrl}=require('./lib/resolve-storage-signed-url.cjs');
 const pk=process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const supabase=process.env.EXPO_PUBLIC_SUPABASE_URL;
 const publicKey=process.env.EXPO_PUBLIC_SUPABASE_KEY;
@@ -287,71 +286,34 @@ async function captureW06AdminViews(browser, adminIdentity) {
   }
 }
 
-// Opt-in one-object Storage E2E. Use ONLY in the pre-launch project while the
-// exact-object temporary DELETE policy and reviewer fixture are present.
-// Never log real bearer JWTs or signed URLs; no SDK service role key is used.
-async function verifyW06StorageHttp(owner,nonowner,reviewer,fixture) {
-  assert.equal(process.env.WOW_E2E_EXPECT_ADMIN_REVIEWER,'true','Reviewer must be scoped to temporary QA fixture.');
-  assert.equal(fixture.businessId,'ea9a5297-c677-4e61-84c9-94414fe8ec74','Unapproved E2E business.');
+// Retain the exact synthetic QA object until the pre-release cleanup gate.
+// The main-only manual live-auth opt-in now includes this bounded fixture.
+async function verifyW06StorageHttp(owner,nonowner,candidate,fixture) {
+  const {verifyRetainedStorage}=require('./lib/stage6-retained-storage.cjs');
   assert.equal(owner.id,users[0][1]);
-  assert.equal(reviewer.id,users[2][1]);
-  const bucket='wow-verification-evidence';
-  const objectKey='business-verifications/'+fixture.businessId+'/'+owner.id+'/'+'7a'.repeat(24)+'.pdf';
-  const doc=Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
-  const storageUrl=new URL('/storage/v1/object/'+bucket+'/'+objectKey,supabase);
-  const baseUrl=new URL('/storage/v1/object/'+bucket,supabase);
-  const keyHeaders=async(source)=>({apikey:publicKey,Authorization:'Bearer '+await resolveToken(source)});
-  const signedRequest=async(token)=>{
-    const endpoint=new URL('/storage/v1/object/sign/'+bucket+'/'+objectKey,supabase);
-    const response=await fetch(endpoint,{method:'POST',headers:{...await keyHeaders(token),'Content-Type':'application/json'},
-      body:JSON.stringify({expiresIn:60}),redirect:'error',signal:AbortSignal.timeout(20000)});
-    const data=await response.json().catch(()=>({}));
-    return {ok:response.ok,status:response.status,url:data?.signedURL||data?.signedUrl||null};
+  assert.equal(nonowner.id,users[1][1]);
+  assert.equal(candidate.id,users[2][1]);
+  const actors={owner,nonowner,candidate};
+  const request=async(actor,pathname,options)=>{
+    const headers={apikey:publicKey};
+    if(actor!=='guest')headers.Authorization='Bearer '+await resolveToken(actors[actor].token);
+    if(options.json)headers['Content-Type']='application/json';
+    if(options.bytes){
+      headers['Content-Type']=options.contentType;
+      headers['x-upsert']='false';
+      headers['cache-control']='no-store';
+    }
+    return fetch(new URL(pathname,supabase),{
+      method:options.method,headers,
+      body:options.bytes??(options.json?JSON.stringify(options.json):undefined),
+      redirect:'error',signal:AbortSignal.timeout(20000)});
   };
-  const cleanup=async()=>{
-    const response=await fetch(baseUrl,{method:'DELETE',
-      headers:{...await keyHeaders(owner.token),'Content-Type':'application/json'},
-      body:JSON.stringify({prefixes:[objectKey]}),redirect:'error',signal:AbortSignal.timeout(22000)});
-    if(!response.ok) {
-      const err=await response.json().catch(()=>({}));
-      throw Error('Exact-key Storage API cleanup failed: HTTP '+response.status+' / '+String(err?.error||err?.message||'unknown'));
-    }
-    return response;
-  };
-  let uploadedByThisRun=false;
-  try {
-    const upload=await fetch(storageUrl,{method:'POST',
-      headers:{...await keyHeaders(owner.token),'Content-Type':'application/pdf','x-upsert':'false'},
-      body:doc,redirect:'error',signal:AbortSignal.timeout(22000)});
-    if(!upload.ok) {
-      const err=await upload.json().catch(()=>({}));
-      throw Error('Owner private evidence upload failed: HTTP '+upload.status+' / '+String(err?.error||err?.message||'unknown'));
-    }
-    uploadedByThisRun=true;
-    const ownerSign=await signedRequest(owner.token);
-    assert.equal(ownerSign.ok,true,'Owner could not sign own real private file: HTTP '+ownerSign.status);
-    assert.ok(ownerSign.url,'Signed URL was absent for owner');
-    const [independent,unrelated]=await Promise.all([signedRequest(reviewer.token),signedRequest(nonowner.token)]);
-    assert.equal(independent.ok,true,'Independent reviewer could not sign private evidence: HTTP '+independent.status);
-    assert.ok(independent.url,'Signed URL absent for reviewer');
-    assert.equal(unrelated.ok,false,'SECURITY: unrelated authenticated merchant signed private evidence.');
-    const unsigned=await fetch(new URL('/storage/v1/object/authenticated/'+bucket+'/'+objectKey,supabase),{
-      method:'GET',headers:await keyHeaders(nonowner.token),redirect:'error',signal:AbortSignal.timeout(18000)});
-    assert.equal(unsigned.ok,false,'SECURITY: unrelated merchant fetched private evidence.');
-    // A signed URL is a short-lived bearer credential. Prove it retrieves the
-    // exact uploaded bytes; do not serialize/log the URL itself.
-    const content=await fetch(resolveStorageSignedUrl(independent.url,supabase,bucket,objectKey),{redirect:'error',signal:AbortSignal.timeout(18000)});
-    assert.equal(content.ok,true,'Real signed URL download failed: HTTP '+content.status);
-    assert.deepEqual(Buffer.from(await content.arrayBuffer()),doc,'Signed URL returned different bytes.');
-    console.log('PASS: real Clerk owner upload + owner/reviewer signing + nonowner deny + signed read.');
-  } finally {
-    if(uploadedByThisRun){
-      await cleanup();
-      console.log('PASS: Storage API removed exact temporary evidence key.');
-    }
-  }
+  await verifyRetainedStorage({
+    project:supabase,business:fixture.businessId,owner:owner.id,request,
+    reviewer:process.env.WOW_E2E_EXPECT_ADMIN_REVIEWER==='true',
+    download:url=>fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)})
+  });
 }
-
 
 async function captureW07AdminViews(browser, reviewerToken, nonAdminToken) {
   if (process.env.WOW_E2E_CAPTURE_W07 !== 'true') return;
@@ -499,15 +461,13 @@ test('real Clerk OTP and Supabase RLS use distinct live identities',{timeout:300
   await verifyIsolation(sessions[0],sessions[1],sessions[2],fixture);
   if (process.env.WOW_E2E_EXPECT_ADMIN_REVIEWER === 'true') {
     await verifyW06Reviewer(sessions[2].token,sessions[1].token);
-    if (process.env.WOW_E2E_STORAGE_VERIFICATION === 'true') {
-      await verifyW06StorageHttp(sessions[0],sessions[1],sessions[2],fixture);
-    }
     await captureW06AdminViews(browser, users[2]);
     await captureW07AdminViews(browser, sessions[2].token, sessions[1].token);
   } else {
     await verifyNoAdmin(sessions[2].token);
     await verifyW07NonAdmin(sessions[2].token);
   }
+  await verifyW06StorageHttp(sessions[0],sessions[1],sessions[2],fixture);
   console.log('PASS: real OTP, profiles, actual business and branch RLS, denied unauthorized branch, evidence-required gate, and merchant UI.');
   console.log('DEDICATED_TEST_FIXTURE business='+fixture.businessId+' branch='+fixture.branchId);
  }finally{
