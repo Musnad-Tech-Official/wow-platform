@@ -218,6 +218,55 @@ async function verifyW07NonAdmin(token) {
   console.log('PASS: signed non-admin Clerk account denied all three W07 read RPCs.');
 }
 
+// Read-only cross-workstream checks using the existing three isolated sessions.
+async function verifySignedReadMatrix(sessions,fixture,reviewerEnabled) {
+ const page={p_limit:1,p_offset:0};
+ const calls=[
+  ['wow_admin_get_effective_role',{}],
+  ['wow_admin_list_business_verifications',{...page,p_status:null}],
+  ['wow_admin_list_profile_revisions',page],
+  ['wow_admin_list_subscription_payments',{...page,p_status:null}],
+  ['wow_admin_list_pending_offers',page],
+  ['wow_admin_list_categories',{}],
+  ['wow_admin_search_business_categories',{p_query:'',p_limit:1}],
+  ['wow_admin_list_complaints',{...page,p_status:null}],
+  ['wow_admin_list_ratings',{...page,p_moderation_status:null}],
+ ];
+ let allowed=0,denials=0;
+ for(const [i,session] of sessions.entries()){
+  const reviewer=reviewerEnabled&&i===2;
+  for(const [name,args] of calls){
+   const result=await rpcResult(session.token,name,args);
+   if(reviewer){
+    assert.equal(result.ok,true,name+' reviewer read failed: '+result.status);
+    if(name==='wow_admin_get_effective_role')assert.equal(result.data,'reviewer');
+    else assert.ok(Array.isArray(result.data),name+' reviewer result contract');
+    allowed++;
+   }else{
+    assert.equal(result.ok,false,name+' non-admin read unexpectedly allowed');
+    assert.equal(String(result.code),'42501',name+' unexpected denial reason');
+    denials++;
+   }
+  }
+  for(const name of ['wow_get_my_complaints','wow_get_my_ratings']){
+   const result=await rpcResult(session.token,name,page);
+   assert.equal(result.ok,true,name+' own read failed');
+   assert.ok(Array.isArray(result.data),name+' own result contract');
+   allowed++;
+  }
+  const draft=await rpcResult(session.token,'wow_get_business_verification_draft_evidence',{p_business_id:fixture.businessId});
+  if(i===0){
+   assert.equal(draft.ok,true,'QA owner draft read failed');
+   allowed++;
+  }else{
+   assert.equal(draft.ok,false,'Nonowner verification draft exposed');
+   assert.equal(String(draft.code),'42501');
+   denials++;
+  }
+ }
+ console.log('PASS: signed W06/W07/W08 read matrix; allowed='+allowed+' denied='+denials);
+}
+
 async function verifyW06Reviewer(reviewerToken,nonAdminToken) {
  // These are REAL Clerk development JWTs; no synthetic database claims.
  const role = await rpcResult(reviewerToken,'wow_admin_get_effective_role',{});
@@ -467,6 +516,7 @@ test('real Clerk OTP and Supabase RLS use distinct live identities',{timeout:300
     await verifyNoAdmin(sessions[2].token);
     await verifyW07NonAdmin(sessions[2].token);
   }
+  await verifySignedReadMatrix(sessions,fixture,process.env.WOW_E2E_EXPECT_ADMIN_REVIEWER==='true');
   await verifyW06StorageHttp(sessions[0],sessions[1],sessions[2],fixture);
   console.log('PASS: real OTP, profiles, actual business and branch RLS, denied unauthorized branch, evidence-required gate, and merchant UI.');
   console.log('DEDICATED_TEST_FIXTURE business='+fixture.businessId+' branch='+fixture.branchId);
