@@ -14,6 +14,19 @@ function retainedKey(project,business,owner){
  assert.match(owner,/^user_[A-Za-z0-9]+$/,'Invalid QA owner');
  return 'business-verifications/'+business+'/'+owner+'/'+'7a'.repeat(24)+'.pdf';
 }
+// Storage policy permits exact-key GET/info/sign, not object.list.
+// Support both modern and legacy Storage error envelopes; never log bodies.
+async function storageError(response){
+ const data=await response.json().catch(()=>null);
+ const raw=String(data?.code??data?.error??'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const message=String(data?.message??'').toLowerCase();
+ const missing=['nosuchkey','notfound','objectnotfound','resourcenotfound'].includes(raw)
+   || (Number(data?.statusCode??data?.httpStatusCode)===404 && /object|resource|key/.test(message));
+ const expired=/expired|expiration/.test(message)||['jwtexpired','tokenexpired','expiredtoken'].includes(raw);
+ const forbidden=['accessdenied','unauthorized','forbidden','permissiondenied'].includes(raw);
+ const conflict=['alreadyexists','resourcealreadyexists','keyalreadyexists','assetalreadyexists','duplicate'].includes(raw)||/already exists/.test(message);
+ return {missing,expired,forbidden,conflict};
+}
 async function verifyRetainedStorage({project,business,owner,request,download,reviewer=false,sleep=ms=>new Promise(r=>setTimeout(r,ms))}){
  const key=retainedKey(project,business,owner);
  const filename=key.split('/').pop();
@@ -23,62 +36,73 @@ async function verifyRetainedStorage({project,business,owner,request,download,re
  const list=actor=>request(actor,base+'list/'+BUCKET,{method:'POST',json:{prefix,limit:100,offset:0,search:filename}});
  const sign=(actor,seconds)=>request(actor,base+'sign/'+BUCKET+'/'+key,{method:'POST',json:{expiresIn:seconds}});
  const body=async response=>Buffer.from(await response.arrayBuffer());
- const denied=(response,label)=>{
-  assert.ok([400,401,403,404].includes(response.status),label+' expected denial, got '+response.status);
+ const exact=async(response,label)=>{
+  assert.equal(response.ok,true,label+' HTTP '+response.status);
+  assert.ok((await body(response)).equals(PDF),label+' unexpected bytes');
+ };
+ async function denied(response,label,{expiry=false}={}){
   assert.equal(response.ok,false,label+' unexpectedly allowed');
- };
- const contains=async response=>{
-  assert.equal(response.ok,true,'Storage list failed: '+response.status);
+  const detail=await storageError(response);
+  const expected=expiry
+    ? ([400,401,403].includes(response.status)&&detail.expired)
+    : ([401,403,404].includes(response.status)||(response.status===400&&(detail.missing||detail.forbidden)));
+  assert.ok(expected,label+' unexpected denial HTTP '+response.status);
+ }
+ async function hiddenList(actor){
+  const response=await list(actor);
+  if(!response.ok){await denied(response,actor+' listing');return;}
   const entries=await response.json();
-  assert.ok(Array.isArray(entries),'Storage list did not return an array');
-  return entries.some(x=>x.name===filename);
- };
- // List the exact prefix first. If the reserved object already exists, verify
- // its bytes and reuse it; never overwrite or delete an unexpected object.
- const existed=await contains(await list('owner'));
- if(!existed){
+  assert.ok(Array.isArray(entries),actor+' list result not an array');
+  assert.equal(entries.length,0,actor+' listing exposed entries');
+ }
+ // A denied list is NOT evidence of absence. Read the exact reserved key.
+ let own=await get('owner');
+ let created=false;
+ if(!own.ok){
+  const status=own.status;
+  const detail=await storageError(own);
+  assert.ok((status===404||status===400)&&detail.missing,'Owner preflight read failed HTTP '+status);
   const uploaded=await request('owner',base+BUCKET+'/'+key,{method:'POST',bytes:PDF,contentType:'application/pdf'});
-  assert.equal(uploaded.ok,true,'Immutable QA upload failed: '+uploaded.status+'; inspect before retry');
+  if(!uploaded.ok){
+   const error=await storageError(uploaded);
+   assert.ok([400,409].includes(uploaded.status)&&error.conflict,'Immutable QA upload failed HTTP '+uploaded.status);
+   // Concurrent creation is acceptable only if the exact reserved bytes match.
+  }else created=true;
+  own=await get('owner');
  }
- const own=await get('owner');
- assert.equal(own.ok,true,'Owner read failed: '+own.status);
- assert.deepEqual(await body(own),PDF,'Reserved QA key contains unexpected bytes');
- assert.equal(await contains(await list('owner')),true,'Owner list did not include QA object');
- denied(await get('nonowner'),'Unrelated read');
- assert.equal(await contains(await list('nonowner')),false,'Unrelated list exposed QA object');
- denied(await sign('nonowner',30),'Unrelated signing');
- denied(await request('guest',base+'public/'+BUCKET+'/'+key,{method:'GET'}),'Guest public URL');
- if(reviewer){
-  const read=await get('candidate');
-  assert.equal(read.ok,true,'Independent reviewer read failed');
-  assert.deepEqual(await body(read),PDF,'Reviewer bytes mismatch');
-  assert.equal(await contains(await list('candidate')),true,'Reviewer list did not include QA object');
- }else{
-  denied(await get('candidate'),'Non-admin candidate read');
-  denied(await sign('candidate',30),'Non-admin candidate signing');
-  assert.equal(await contains(await list('candidate')),false,'Non-admin candidate list exposed QA object');
- }
+ await exact(own,'Owner reserved object');
+ console.log('PASS: Storage exact-key '+(created?'created':'reused')+' and owner bytes verified.');
  async function signed(actor,seconds){
   const response=await sign(actor,seconds);
-  assert.equal(response.ok,true,'Authorized signing failed: '+response.status);
+  assert.equal(response.ok,true,actor+' signing failed HTTP '+response.status);
   const data=await response.json();
   return resolveStorageSignedUrl(data.signedURL||data.signedUrl,project,BUCKET,key);
  }
- const url=await signed('owner',30);
- const content=await download(url);
- assert.equal(content.ok,true,'Signed download failed: '+content.status);
- assert.deepEqual(await body(content),PDF,'Signed bytes mismatch');
- if(reviewer){
-  const reviewed=await download(await signed('candidate',30));
-  assert.equal(reviewed.ok,true,'Reviewer signed download failed');
-  assert.deepEqual(await body(reviewed),PDF,'Reviewer signed bytes mismatch');
+ const failed=[];
+ async function check(label,fn){
+  try{await fn();console.log('PASS: Storage '+label);}
+  catch(error){failed.push(label);console.log('FAIL: Storage '+label+' ['+(error?.code==='ERR_ASSERTION'?'assertion':'runtime')+']');}
  }
- // Sign a second URL and do not download it before expiry: a previously
- // cached signed response may not prove origin expiry enforcement.
- const expiring=await signed('owner',5);
- await sleep(12000);
- denied(await download(expiring),'Unused expired signed URL');
- console.log('PASS: retained Development Storage upload/reuse, exact bytes, list, read, signing, denial and unused URL expiry.');
- return {created:!existed};
+ for(const actor of ['owner','nonowner','candidate','guest'])await check(actor+' listing hidden',()=>hiddenList(actor));
+ await check('nonowner exact read denied',async()=>denied(await get('nonowner'),'Unrelated read'));
+ await check('nonowner signing denied',async()=>denied(await sign('nonowner',30),'Unrelated signing'));
+ await check('guest public read denied',async()=>denied(await request('guest',base+'public/'+BUCKET+'/'+key,{method:'GET'}),'Guest public URL'));
+ await check('guest authenticated read denied',async()=>denied(await get('guest'),'Guest authenticated read'));
+ await check('guest signing denied',async()=>denied(await sign('guest',30),'Guest signing'));
+ if(reviewer){
+  await check('reviewer exact read',async()=>exact(await get('candidate'),'Reviewer read'));
+  await check('reviewer signed download',async()=>exact(await download(await signed('candidate',30)),'Reviewer signed download'));
+ }else{
+  await check('candidate exact read denied',async()=>denied(await get('candidate'),'Candidate read'));
+  await check('candidate signing denied',async()=>denied(await sign('candidate',30),'Candidate signing'));
+ }
+ await check('owner signed download',async()=>exact(await download(await signed('owner',30)),'Owner signed download'));
+ await check('unused signed URL expiry',async()=>{
+  const expiring=await signed('owner',5);
+  await sleep(15000);
+  await denied(await download(expiring),'Unused expired signed URL',{expiry:true});
+ });
+ assert.equal(failed.length,0,'Storage failed checks: '+failed.join(', '));
+ return {created};
 }
 module.exports={retainedKey,verifyRetainedStorage};
