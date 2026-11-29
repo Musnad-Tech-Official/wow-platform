@@ -23,17 +23,18 @@ test('Stage 6 live harness parses, refreshes tokens and signs out isolated conte
 test('retained Storage fixture rejects foreign projects, businesses and invalid owners',()=>{
  const {retainedKey}=require('./lib/stage6-retained-storage.cjs');
  const project='https://jfqmdnffqwkqevdhmtfi.supabase.co';
- const business='ea9a5297-c677-4e61-84c9-94414fe8ec74';
+ const business='6b092933-1b0e-4db8-91ec-e14733353736';
  assert.match(retainedKey(project,business,'user_Test123'),/business-verifications\/.*\/user_Test123\/[a-f0-9]{48}\.pdf$/);
  assert.throws(()=>retainedKey('https://example.invalid',business,'user_Test123'),/approved Development/);
  assert.throws(()=>retainedKey(project,'00000000-0000-4000-8000-000000000000','user_Test123'),/approved QA business/);
+ assert.throws(()=>retainedKey(project,'ea9a5297-c677-4e61-84c9-94414fe8ec74','user_Test123'),/approved QA business/);
  assert.throws(()=>retainedKey(project,business,'../../not-an-owner'),/Invalid QA owner/);
 });
 
 test('retained Storage lifecycle creates once, reuses exact bytes, fails on unexpected content or denial',async()=>{
  const {retainedKey,verifyRetainedStorage}=require('./lib/stage6-retained-storage.cjs');
  const project='https://jfqmdnffqwkqevdhmtfi.supabase.co';
- const business='ea9a5297-c677-4e61-84c9-94414fe8ec74';
+ const business='6b092933-1b0e-4db8-91ec-e14733353736';
  const owner='user_Test123';
  const key=retainedKey(project,business,owner);
  let bytes=null,uploads=0,serial=0,expired=false,leak=false;
