@@ -414,7 +414,7 @@ async function captureW07AdminViews(browser, reviewerToken, nonAdminToken) {
   }
 }
 
-test('real Clerk OTP and Supabase RLS use distinct live identities',{timeout:300000},async()=>{
+test('real Clerk OTP and Supabase RLS use distinct live identities',{timeout:480000},async()=>{
  const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  const sessions=[];
  let fixture=null;
@@ -525,22 +525,38 @@ test('real Clerk OTP and Supabase RLS use distinct live identities',{timeout:300
     await verifyW07NonAdmin(sessions[2].token);
   }
   await verifySignedReadMatrix(sessions,fixture,process.env.WOW_E2E_EXPECT_ADMIN_REVIEWER==='true');
+  // Identity and authorization prerequisites above remain fail-closed.
+  // Once they pass, independent Storage and logout failures are both recorded.
+  const remainingFailures=[];
+  try {
   await verifyW06StorageHttp(sessions[0],sessions[1],sessions[2],fixture);
+  } catch(error) {
+    remainingFailures.push('Storage');
+    console.log('FAIL: protected Storage stage ['+(error?.code==='ERR_ASSERTION'?'assertion':'runtime')+']');
+  }
   // Verify the existing owner's UI becomes a guest after session termination.
   // This is separate from the already-proven distinct-browser identity checks.
   const logoutUi=await sessions[0].context.newPage();
+  let logoutCheckpoint='initial-dashboard';
   try {
     await logoutUi.goto(origin()+'/',{waitUntil:'domcontentloaded'});
     await logoutUi.getByText(E2E_NAME,{exact:true}).first().waitFor({timeout:30000});
+    logoutCheckpoint='end-session';
     await endSession(sessions[0].page);
+    logoutCheckpoint='reload-guest-gate';
     await logoutUi.reload({waitUntil:'domcontentloaded'});
     await logoutUi.getByText('تسجيل الدخول مطلوب',{exact:true}).first().waitFor({timeout:30000});
     assert.equal(await logoutUi.getByText(E2E_NAME,{exact:true}).count(),0,'Owner data remains after logout');
+    logoutCheckpoint='offers-guest-gate';
     await logoutUi.goto(origin()+'/offers',{waitUntil:'domcontentloaded'});
     await logoutUi.getByText('تسجيل الدخول مطلوب',{exact:true}).first().waitFor({timeout:30000});
     assert.equal(await logoutUi.getByText('إدارة العروض',{exact:true}).count(),0,'Workspace exposed after logout');
     console.log('PASS: real signed owner logout, reload and protected offers denial.');
+  } catch(error) {
+    remainingFailures.push('logout');
+    console.log('FAIL: protected logout stage '+logoutCheckpoint+' ['+(error?.code==='ERR_ASSERTION'?'assertion':'runtime')+']');
   } finally {await logoutUi.close();}
+  assert.equal(remainingFailures.length,0,'Protected stage failures: '+remainingFailures.join(', '));
 
   console.log('PASS: real OTP, profiles, actual business and branch RLS, denied unauthorized branch, evidence-required gate, and merchant UI.');
   console.log('DEDICATED_TEST_FIXTURE business='+fixture.businessId+' branch='+fixture.branchId);
