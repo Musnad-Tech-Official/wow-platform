@@ -39,13 +39,14 @@ function storageMock({reviewer=false,legacy=false,initial=null}={}){
  const owner='user_Test123';
  const key=retainedKey(project,business,owner);
  const state={bytes:initial,uploads:0,serial:0,expired:false,leakRead:false,leakList:false,
-   malformed:false,expiryAllowed:false,wrongRead:false,conflict:false,expiredStatus:400,checks:[]};
+   malformed:false,expiryAllowed:false,wrongRead:false,conflict:false,expiredStatus:400,expiryMessage:'jwt expired',guestAuth400:false,checks:[]};
  const signed=new Map();
  const json=(data,status=200)=>new Response(JSON.stringify(data),{status});
  const deny=()=>json({code:'AccessDenied'},403);
  const missing=()=>legacy?json({statusCode:'404',error:'not_found',message:'Object not found'},400):json({code:'NoSuchKey'},404);
  const request=async(actor,pathname,opts)=>{
   const allowed=actor==='owner'||(actor==='candidate'&&reviewer);
+  if(actor==='guest'&&state.guestAuth400)return json({code:'InvalidJWT'},400);
   state.checks.push(actor+':'+opts.method+':'+(pathname.includes('/list/')?'list':pathname.includes('/sign/')?'sign':'object'));
   if(pathname.includes('/list/'))return json(state.leakList?[{name:key.split('/').pop()}]:[]);
   if(pathname.includes('/sign/')){
@@ -64,7 +65,7 @@ function storageMock({reviewer=false,legacy=false,initial=null}={}){
  };
  const download=async url=>{
   const duration=signed.get(url.searchParams.get('token'));
-  if(duration===5&&state.expired&&!state.expiryAllowed)return json({code:'InvalidJWT',message:'jwt expired'},state.expiredStatus);
+  if(duration===5&&state.expired&&!state.expiryAllowed)return json({code:'InvalidJWT',message:state.expiryMessage},state.expiredStatus);
   return new Response(state.bytes,{status:200});
  };
  return {state,args:{project,business,owner,reviewer,request,download,sleep:async()=>{state.expired=true;}}};
@@ -105,5 +106,13 @@ test('Storage aggregate detects enumeration, read exposure, malformed denial and
   assert.match(err.message,/unused signed URL expiry/);
   return true;
  });
+ assert.equal(state.uploads,1);
+});
+
+test('Storage handles legacy expiry timestamp and guest missing-JWT responses without treating signed actors as guests',async()=>{
+ const {verifyRetainedStorage}=require('./lib/stage6-retained-storage.cjs');
+ const {state,args}=storageMock({legacy:true});
+ state.expiryMessage='"exp" claim timestamp check failed';state.guestAuth400=true;
+ assert.deepEqual(await verifyRetainedStorage(args),{created:true});
  assert.equal(state.uploads,1);
 });
