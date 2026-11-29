@@ -474,6 +474,14 @@ test('real Clerk OTP and Supabase RLS use distinct live identities',{timeout:300
           assert.equal(offersResponse?.status(),200,'Merchant offers HTTP response');
           checkpoint='offers-heading';
           await ui.getByText('إدارة العروض',{exact:true}).first().waitFor({timeout:30000});
+          checkpoint='offers-reload';
+          await ui.reload({waitUntil:'domcontentloaded'});
+          await ui.getByText('إدارة العروض',{exact:true}).first().waitFor({timeout:30000});
+          checkpoint='dashboard-back';
+          await ui.goBack({waitUntil:'domcontentloaded'});
+          await ui.getByText('لوحة التاجر',{exact:true}).first().waitFor({timeout:30000});
+          await ui.getByText(E2E_NAME,{exact:true}).first().waitFor({timeout:30000});
+          assert.equal(diagnostic.pageErrors,0,'Authenticated route runtime error');
         } catch(error) {
           const labels={
             login:'تسجيل الدخول مطلوب',
@@ -518,6 +526,22 @@ test('real Clerk OTP and Supabase RLS use distinct live identities',{timeout:300
   }
   await verifySignedReadMatrix(sessions,fixture,process.env.WOW_E2E_EXPECT_ADMIN_REVIEWER==='true');
   await verifyW06StorageHttp(sessions[0],sessions[1],sessions[2],fixture);
+  // Verify the existing owner's UI becomes a guest after session termination.
+  // This is separate from the already-proven distinct-browser identity checks.
+  const logoutUi=await sessions[0].context.newPage();
+  try {
+    await logoutUi.goto(origin()+'/',{waitUntil:'domcontentloaded'});
+    await logoutUi.getByText(E2E_NAME,{exact:true}).first().waitFor({timeout:30000});
+    await endSession(sessions[0].page);
+    await logoutUi.reload({waitUntil:'domcontentloaded'});
+    await logoutUi.getByText('تسجيل الدخول مطلوب',{exact:true}).first().waitFor({timeout:30000});
+    assert.equal(await logoutUi.getByText(E2E_NAME,{exact:true}).count(),0,'Owner data remains after logout');
+    await logoutUi.goto(origin()+'/offers',{waitUntil:'domcontentloaded'});
+    await logoutUi.getByText('تسجيل الدخول مطلوب',{exact:true}).first().waitFor({timeout:30000});
+    assert.equal(await logoutUi.getByText('إدارة العروض',{exact:true}).count(),0,'Workspace exposed after logout');
+    console.log('PASS: real signed owner logout, reload and protected offers denial.');
+  } finally {await logoutUi.close();}
+
   console.log('PASS: real OTP, profiles, actual business and branch RLS, denied unauthorized branch, evidence-required gate, and merchant UI.');
   console.log('DEDICATED_TEST_FIXTURE business='+fixture.businessId+' branch='+fixture.branchId);
  }finally{
