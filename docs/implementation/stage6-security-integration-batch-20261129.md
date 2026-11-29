@@ -26,3 +26,14 @@ Catalog gate requires passed=checks and failed IS NULL. It detects unexpected ex
 - Main-only protected CI manual dispatch remains unavailable from this connector. Physical-device and social provider acceptance are separate subsequent gates.
 
 Stage 6 remains OPEN; no release GO. No environment changes made.
+
+
+## Owner-approved Development retention continuation
+
+The owner explicitly elected to retain dedicated synthetic QA data and files until Stage 7 pre-release cleanup. This supersedes the immediate file-cleanup requirement above for the single reserved verification fixture. Security session termination and revocation of temporary privileged grants remain separate.
+
+- The main-only protected live-auth run now exercises one immutable synthetic PDF in the approved Development business and owner path. It lists the reserved key, uploads once when absent, checks exact bytes and reuses existing identical content. It fails on collisions or ambiguous upload outcomes instead of replacing files. No DELETE grant or privileged credentials are introduced. The former optional WOW_E2E_STORAGE_VERIFICATION flag is no longer used by the harness; explicit run_live_auth is the protected execution opt-in.
+- Storage checks cover owner GET/LIST/sign/download, nonowner and non-admin candidate denial, guest public URL denial, optional independent reviewer GET/LIST/sign/download, and unused signed URL expiration. Mock lifecycle/guard tests run in normal CI. Actual HTTP acceptance remains NOT_RUN until protected execution. Retention covers this fixed disposable fixture only; no public session artifacts or signed links.
+- The existing three sessions now exercise nine W06/W07/W08 administrative read RPCs per actor, two own customer read RPCs per actor, and owner-only verification draft reads. Optional reviewer positive cases remain gated by the existing explicit reviewer flag and separately approved temporary account setup. Signed role read matrix is NOT_RUN.
+- Added authenticated offer reload, back navigation, runtime exception check, owner logout and guest denial on dashboard/offers. Same-browser reauthentication as another identity remains NOT_RUN: connector rejected the attempted change; do not infer it from distinct browser contexts or logout alone.
+- No standing administrative permissions added. Actual privileged review decisions, additional employee roles, other signed functional journeys and storage media types remain outstanding. This batch is not complete until the remaining protected tests are actually executed and evaluated.
