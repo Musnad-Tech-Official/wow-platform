@@ -1730,3 +1730,49 @@ test('AUD-040: saved reads traverse more than 1000 equal-timestamp IDs by stable
   assert.deepEqual(rows.map(row=>row.id),ids);assert.equal(calls,6);
  }
 });
+
+test('Stage 6 cache invalidation: business, pause, draft and verification mutations invalidate accessible business list', async () => {
+  let createBiz, createBizCat, updateBizDraft, setPause, updateMerchant, submitVerif, resubmitVerif, queryClient;
+  globalThis.fetch = async (url) => {
+    if (url.includes('wow_create_business_with_category') || url.includes('wow_create_business') || url.includes('wow_submit_business_verification') || url.includes('wow_resubmit_business_verification')) {
+      return response(id);
+    }
+    return response(true);
+  };
+  function InspectBusinessMutations() {
+    queryClient = recordClient();
+    createBiz = api.useCreateBusiness();
+    createBizCat = api.useCreateBusinessWithCategory();
+    updateBizDraft = api.useUpdateBusinessDraft();
+    setPause = api.useSetBusinessPause();
+    updateMerchant = api.useUpdateMerchantDraft();
+    submitVerif = api.useSubmitBusinessVerification();
+    resubmitVerif = api.useResubmitBusinessVerification();
+    return null;
+  }
+  await mount(provider(h(InspectBusinessMutations)));
+  const accessibleKey = api.wowQueryKeys.businesses.accessible('user_a');
+  const mineKey = api.wowQueryKeys.businesses.mine('user_a');
+  const detailKey = api.wowQueryKeys.businesses.detail(id, 'user_a');
+  const seed = () => {
+    queryClient.setQueryData(accessibleKey, [{ id }]);
+    queryClient.setQueryData(mineKey, [{ id }]);
+    queryClient.setQueryData(detailKey, { id });
+  };
+  const mutations = [
+    ['useCreateBusiness', () => createBiz.mutateAsync({ name: 'Test', description: 'Test desc' })],
+    ['useCreateBusinessWithCategory', () => createBizCat.mutateAsync({ name: 'Test', description: 'Test desc', categoryId: otherId })],
+    ['useUpdateBusinessDraft', () => updateBizDraft.mutateAsync({ businessId: id, name: 'Test 2' })],
+    ['useSetBusinessPause', () => setPause.mutateAsync({ businessId: id, paused: true })],
+    ['useUpdateMerchantDraft', () => updateMerchant.mutateAsync({ businessId: id, patch: { name: 'Test 3' } })],
+    ['useSubmitBusinessVerification', () => submitVerif.mutateAsync({ businessId: id, branchId: otherId, requestType: 'initial', evidenceRefs: ['ref'] })],
+    ['useResubmitBusinessVerification', () => resubmitVerif.mutateAsync({ verificationId: otherId, evidenceRefs: ['ref'] })],
+  ];
+  for (const [label, run] of mutations) {
+    seed();
+    await act(async () => { await run(); });
+    assert.equal(queryClient.getQueryState(accessibleKey).isInvalidated, true, label + ' must invalidate businesses.accessible');
+    assert.equal(queryClient.getQueryState(mineKey).isInvalidated, true, label + ' must invalidate businesses.mine');
+    assert.equal(queryClient.getQueryState(detailKey).isInvalidated, true, label + ' must invalidate businesses.detail');
+  }
+});

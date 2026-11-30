@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');const path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const file=path.resolve(__dirname,'test-merchant-live-auth-playwright.cjs');
-test('Stage 6 live harness parses, refreshes tokens and signs out isolated contexts',()=>{
+test('Stage 6 live harness parses, refreshes tokens, tests multi-bucket denials and same-browser account switch',()=>{
  const check=spawnSync(process.execPath,['--check',file],{encoding:'utf8'});
  assert.equal(check.status,0,check.stderr);
  const src=fs.readFileSync(file,'utf8');
@@ -13,10 +13,14 @@ test('Stage 6 live harness parses, refreshes tokens and signs out isolated conte
  assert.match(src,/await clerk\.signOut\(\)/);
  assert.match(src,/await endSession\(s\.page\)/);
  assert.match(src,/await verifyW06StorageHttp\(sessions\[0\],sessions\[1\],sessions\[2\],fixture\)/);
+ assert.match(src,/verifyAllBucketsBoundary/);
+ assert.match(src,/same-browser-account-switch/);
+ assert.match(src,/localStorage/);
  const storage=fs.readFileSync(path.resolve(__dirname,'lib/stage6-retained-storage.cjs'),'utf8');
  assert.doesNotMatch(storage,/method:\s*['"]DELETE['"]/);
  assert.match(storage,/let own=await get\('owner'\)/);
  assert.match(storage,/entries\.length,0/);
+ assert.match(storage,/wow-payment-proofs/);
  assert.match(src,/'x-upsert'\]='false'/);
 });
 
@@ -115,4 +119,55 @@ test('Storage handles legacy expiry timestamp and guest missing-JWT responses wi
  state.expiryMessage='"exp" claim timestamp check failed';state.guestAuth400=true;
  assert.deepEqual(await verifyRetainedStorage(args),{created:true});
  assert.equal(state.uploads,1);
+});
+
+test('Storage treats HTTP 400 NoSuchBucket as private denial ONLY on guest /object/public URLs',async()=>{
+ const {verifyRetainedStorage,retainedKey}=require('./lib/stage6-retained-storage.cjs');
+ const {state,args}=storageMock();
+ const origRequest=args.request;
+ const baseRequest=async(actor,pathname,opts)=>{
+  if(actor==='guest'&&pathname.startsWith('/storage/v1/object/public/')){
+   return new Response(JSON.stringify({statusCode:'404',error:'Bucket not found',message:'Bucket not found',code:'NoSuchBucket'}),{status:400});
+  }
+  return origRequest(actor,pathname,opts);
+ };
+ assert.deepEqual(await verifyRetainedStorage({...args,request:baseRequest}),{created:true});
+ // Arbitrary 400 InvalidRequest on public URL still fails.
+ await assert.rejects(verifyRetainedStorage({
+  ...args,
+  request:async(actor,pathname,opts)=>actor==='guest'&&pathname.startsWith('/storage/v1/object/public/')
+   ? new Response(JSON.stringify({code:'InvalidRequest',message:'bad request'}),{status:400})
+   : origRequest(actor,pathname,opts),
+ }),/guest public read denied/);
+ // NoSuchBucket on /object/authenticated/ for nonowner STILL fails (not misclassified as NoSuchKey).
+ const ownerKey=retainedKey(args.project,args.business,args.owner);
+ await assert.rejects(verifyRetainedStorage({
+  ...args,
+  request:async(actor,pathname,opts)=>actor==='nonowner'&&pathname===`/storage/v1/object/authenticated/wow-verification-evidence/${ownerKey}`
+   ? new Response(JSON.stringify({statusCode:'404',error:'Bucket not found',message:'Bucket not found',code:'NoSuchBucket'}),{status:400})
+   : origRequest(actor,pathname,opts),
+ }),/nonowner exact read denied/);
+ assert.equal(state.uploads,1);
+});
+
+test('Storage multi-bucket denial matrix verifies all 4 writable buckets plus reserved wow-payment-proofs without uploading bytes',async()=>{
+ const {verifyAllBucketsBoundary}=require('./lib/stage6-retained-storage.cjs');
+ const project='https://jfqmdnffqwkqevdhmtfi.supabase.co';
+ const business='6b092933-1b0e-4db8-91ec-e14733353736';
+ const seenBuckets=new Set();
+ const request=async(actor,pathname,opts)=>{
+  const seg=pathname.replace('/storage/v1/object/','').split('/');
+  const bucket=['public','authenticated','sign','list'].includes(seg[0])?seg[1]:seg[0];
+  seenBuckets.add(bucket);
+  if(pathname.includes('/public/')&&actor==='guest')
+   return new Response(JSON.stringify({statusCode:'404',error:'Bucket not found',message:'Bucket not found',code:'NoSuchBucket'}),{status:400});
+  if(pathname.includes('/list/'))return new Response(JSON.stringify([]),{status:200});
+  if(bucket==='wow-business-media'&&actor==='owner'&&opts.contentType==='application/pdf')
+   return new Response(JSON.stringify({statusCode:'415',error:'InvalidMimeType',message:'mime type application/pdf is not supported'}),{status:400});
+  return new Response(JSON.stringify({statusCode:'403',error:'Unauthorized',message:'new row violates row-level security policy'}),{status:400});
+ };
+ const res=await verifyAllBucketsBoundary({project,business,owner:'user_Owner1',nonowner:'user_NonOwner2',candidate:'user_Cand3',request});
+ assert.deepEqual(res.bucketsChecked,['wow-business-media','wow-offer-media','wow-verification-evidence','wow-complaint-evidence','wow-payment-proofs']);
+ assert.equal(res.denialChecks,37);
+ assert.equal(seenBuckets.size,5);
 });

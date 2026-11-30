@@ -410,6 +410,13 @@ test('FINAL-8 BUSINESS SWITCH: keyed screens discard profile/media and payment d
     'Billing must not use a static waiting-payment status');
   assert(!billing.includes('لا يعالج التطبيق دفعات حقيقية في هذه المعاينة'),
     'Production payment explanation must not describe preview-only behavior');
+  const complaintDetails = read('apps/merchant/src/features/complaints/components/MerchantComplaintDetailsScreen.tsx');
+  assert(complaintDetails.includes('function MerchantComplaintDetailsContent()'),
+    'MerchantComplaintDetailsScreen should isolate reply/evidence drafts in a keyed child');
+  assert(complaintDetails.includes("key={`${activeBusinessId ?? 'no-business'}:${params.complaintId ?? 'none'}`}"),
+    'MerchantComplaintDetailsScreen must remount when activeBusinessId or complaintId changes');
+  assert(!complaintDetails.includes('useEffect(() => {'),
+    'MerchantComplaintDetailsScreen must not synchronously reset drafts in a React effect');
 });
 
 test('FINAL-8 COMPLAINT PAGINATION: every authorized case remains reachable beyond first 50', () => {

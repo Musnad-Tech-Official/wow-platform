@@ -39,6 +39,8 @@ export function useSubmitBusinessVerification() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.verifications.business(input.businessId, context.userId) }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.detail(input.businessId, context.userId) }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.mine(context.userId), exact: true }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.accessible(context.userId), exact: true }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.branches.business(input.businessId, context.userId) }),
       ]);
     },
@@ -52,7 +54,13 @@ export function useResubmitBusinessVerification() {
     mutationFn: (input: ResubmitBusinessVerificationInput) =>
       resubmitBusinessVerification(requireWowApiSession(context).client, input),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['verifications', 'business'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['verifications', 'business'] }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.mine(context.userId), exact: true }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.accessible(context.userId), exact: true }),
+        queryClient.invalidateQueries({ queryKey: ['businesses', 'detail'] }),
+        queryClient.invalidateQueries({ queryKey: ['branches', 'business'] }),
+      ]);
     },
   });
 }

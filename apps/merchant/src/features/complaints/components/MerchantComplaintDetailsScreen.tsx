@@ -21,6 +21,22 @@ import { MerchantScaffold } from '../../navigation/MerchantScaffold';
 import { EvidencePicker, type SelectedEvidenceFile } from '../../business/components/EvidencePicker';
 
 export function MerchantComplaintDetailsScreen() {
+  const params = useLocalSearchParams<{
+    complaintId?: string;
+    businessId?: string;
+    preview?: string;
+  }>();
+  const { activeBusinessId } = useActiveBusiness();
+
+  // Remount local response/evidence drafts whenever active business or complaint changes.
+  return (
+    <MerchantComplaintDetailsContent
+      key={`${activeBusinessId ?? 'no-business'}:${params.complaintId ?? 'none'}`}
+    />
+  );
+}
+
+function MerchantComplaintDetailsContent() {
   const colors = useWowColors();
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
