@@ -74,7 +74,10 @@ function loadExtendedConfig() {
   for (const field of [
     'bizA',
     'bizB',
+    'bizASecond',
     'brA1',
+    'brA2',
+    'pendingPaymentId',
     'draftOfferVersionId',
     'publishedOfferId',
     'pendingOfferVersionId',
@@ -83,6 +86,10 @@ function loadExtendedConfig() {
   ]) {
     assert.match(String(fixtures[field] || ''), UUID_RE, `Invalid or missing fixture UUID: ${field}`);
   }
+  assert.equal(fixtures.bizA, '6b092933-1b0e-4db8-91ec-e14733353736', 'Only approved retained QA business');
+  assert.equal(new Set([fixtures.bizA, fixtures.bizB, fixtures.bizASecond]).size, 3, 'Three distinct QA business fixtures required');
+  assert.notEqual(fixtures.brA1, fixtures.brA2, 'Branch fixtures must be distinct');
+  assert.ok(typeof fixtures.confidentialMarker === 'string' && fixtures.confidentialMarker.length >= 12, 'Distinct synthetic confidential marker required');
   return { roles, fixtures };
 }
 
@@ -275,6 +282,22 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
       return { ok: res.ok, status: res.status, code: data?.code ?? null, data };
     };
 
+    // Validate actual signed scope and fixture identity before performing any writes.
+    const ownerScope = await rpcResult('owner', 'wow_merchant_list_accessible_businesses', {});
+    const otherScope = await rpcResult('nonowner', 'wow_merchant_list_accessible_businesses', {});
+    assert.ok(ownerScope.ok && Array.isArray(ownerScope.data), 'Owner business scope unavailable');
+    assert.ok(otherScope.ok && Array.isArray(otherScope.data), 'Other owner business scope unavailable');
+    const a = ownerScope.data.find(x => x.id === fixtures.bizA);
+    const aSecond = ownerScope.data.find(x => x.id === fixtures.bizASecond);
+    const b = otherScope.data.find(x => x.id === fixtures.bizB);
+    assert.ok(a?.name && aSecond?.name && b?.name, 'Expected three named QA businesses');
+    assert.ok(a.name !== aSecond.name && !ownerScope.data.some(x => x.id === fixtures.bizB) && !otherScope.data.some(x => x.id === fixtures.bizA), 'Business fixture scopes must be distinct');
+    assert.equal(a.owner_user_id, roles.owner.userId, 'QA A owner mismatch');
+    assert.equal(aSecond.owner_user_id, roles.owner.userId, 'QA A second owner mismatch');
+    assert.equal(b.owner_user_id, roles.nonowner.userId, 'QA B owner mismatch');
+    const published = await rpcResult('guest', 'wow_public_get_offer', { p_offer_id: fixtures.publishedOfferId });
+    assert.ok(published.ok && published.data?.id === fixtures.publishedOfferId && published.data.title && published.data.business_id === fixtures.bizA, 'Published QA offer not visible in public discovery');
+
     // 1. Positive + negative + expiry Storage verification across all 4 writable buckets + reserved bucket.
     const actorIds = Object.fromEntries(REQUIRED_ROLES.map((k) => [k, roles[k].userId]));
     const storageRes = await verifyExtendedWritableStorage({
@@ -296,7 +319,7 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
     const custUi = await sessions.custA.context.newPage();
     try {
       await custUi.goto(`${origins.customer}/offer/${fixtures.publishedOfferId}`, { waitUntil: 'domcontentloaded' });
-      await custUi.waitForFunction(() => Boolean(document.body?.innerText?.trim().length > 20), null, { timeout: 30000 });
+      await custUi.getByText(published.data.title, { exact: true }).first().waitFor({ timeout: 30000 });
     } finally {
       await custUi.close();
     }
@@ -305,12 +328,17 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
     try {
       await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizA}`, { waitUntil: 'domcontentloaded' });
       await ownerUi.getByText('لوحة التاجر', { exact: true }).first().waitFor({ timeout: 30000 });
-      await ownerUi.goto(`${origins.merchant}/complaints/${fixtures.openComplaintId}?businessId=${fixtures.bizA}`, {
+      await ownerUi.getByLabel('النشاط الحالي: ' + a.name, { exact: true }).first().waitFor({ timeout: 30000 });
+      await ownerUi.goto(`${origins.merchant}/complaints/details?complaintId=${fixtures.openComplaintId}&businessId=${fixtures.bizA}`, {
         waitUntil: 'domcontentloaded',
       });
       await ownerUi.getByText('تفاصيل الشكوى', { exact: true }).first().waitFor({ timeout: 30000 });
+      await ownerUi.getByText(published.data.title, { exact: true }).first().waitFor({ timeout: 30000 });
+      await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizASecond}`, { waitUntil: 'domcontentloaded' });
+      await ownerUi.getByLabel('النشاط الحالي: ' + aSecond.name, { exact: true }).first().waitFor({ timeout: 30000 });
       await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizB}`, { waitUntil: 'domcontentloaded' });
       await ownerUi.getByText('لوحة التاجر', { exact: true }).first().waitFor({ timeout: 30000 });
+      await ownerUi.getByLabel('النشاط الحالي: ' + b.name, { exact: true }).waitFor({ state: 'hidden', timeout: 30000 });
     } finally {
       await ownerUi.close();
     }
