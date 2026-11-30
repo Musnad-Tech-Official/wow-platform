@@ -27,21 +27,20 @@ After merging PR [#117](https://github.com/Musnad-Tech-Official/wow-platform/pul
 ## 2. Read-Only Database Audit Findings (Development, Supabase MCP)
 
 - Verified via `supabase_read_only_user` (`transaction_read_only = on`): `0` missing `search_path=""` settings across `pg_proc`; `20` active domain triggers intact in `pg_trigger`; `14` authenticated-only `SELECT` policies (`0` anon table grants, `0` client DML grants); `subscription_payments_proof_disabled_ck` intact.
-- **Unapplied Defect #1 (already staged in `docs/sql/`):** `wow_private.can_read_wow_object` references nonexistent `public.offer_version_evidence` (`42P01`) and omits `EXISTS (... wow_private.offer_evidence_drafts ...)` on reviewer access for `offer-verifications/`. Fixed transaction regression `docs/sql/stage6-offer-evidence-storage-rls-regression.sql` to satisfy `business_member_revocation_ck` (`revoked_at`) and cover 9 roles × 3 keys (`27` assertions).
+- **Unapplied Defect #1 (already staged in `docs/sql/`):** `wow_private.can_read_wow_object` references nonexistent `public.offer_version_evidence` (`42P01`) and omits `EXISTS (... wow_private.offer_evidence_drafts ...)` on reviewer access for `offer-verifications/`. Fixed transaction regression `docs/sql/stage6-offer-evidence-storage-rls-regression.sql` to satisfy `business_member_revocation_ck` (`revoked_at`) and cover 11 roles × 3 keys (`33` assertions, including independent and affiliated super_admin).
 - **Unapplied Defect #2 (newly discovered in Phase A RLS audit):** `public.business_representative_drafts` policy `business_representative_drafts_owner_select` and `public.wow_get_business_representative_draft(uuid)` check `wow_private.has_admin_permission(true)` without `AND NOT wow_private.is_business_member(business_id)`. Staged unapplied fix, rollback, and regression in `docs/sql/stage6-rep-drafts-conflict-guard-*.sql`.
 
 ---
 
 ## 3. Procedure to Obtain Temporary Restricted Write Access (Section B)
 
-Because Supabase MCP runs with `read_only=true` (`supabase_read_only_user`, `transaction_read_only=on`) and zero DB passwords / `service_role` keys exist on the QA workstation or GitHub environment:
+Because AGY's Supabase MCP runs with `read_only=true` (`supabase_read_only_user`, `transaction_read_only=on`) and zero DB passwords / `service_role` keys exist on the QA workstation or GitHub environment:
 
 1. **Pre-change Snapshot:** Verify a current automated backup or manual snapshot exists for Development (`jfqmdnffqwkqevdhmtfi`) in Supabase Dashboard → *Database → Backups* per `docs/database-test-runbook.md`.
 2. **Restricted Execution Channel (No Auto-Escalation):** Maintainer executes SQL either directly via Supabase Dashboard SQL Editor (Development) OR provides a time-bounded scoped `POSTGRES_URL` / Supabase CLI session for Development only — never enabling permanent broad write MCP config or `service_role` in client apps.
 3. **Mandatory Verification Order Before Permanent Migration:**
-   - Run `docs/sql/stage6-offer-evidence-storage-rls-regression.sql` inside `BEGIN ... ROLLBACK;` on a test transaction with the proposed function, OR test inside an outer `BEGIN; \i proposed; \i regression; ROLLBACK;`. Confirm `27` checks pass without touching persistent data.
-   - Run `docs/sql/stage6-rep-drafts-conflict-guard-regression.sql` inside `BEGIN ... ROLLBACK;` (`7` role checks PASS).
-   - Verify rollback companions (`*-rollback.sql`) cleanly restore exact pre-change definitions and re-verify zero leftover objects.
+   - Use exactly one outer BEGIN/ROLLBACK per test. Place the proposed DDL and the regression body (remove its standalone outer BEGIN and ROLLBACK statements) inside it. Never nest transaction boundaries or apply the DDL outside the test transaction. Confirm 33 offer-evidence assertions and nine representative roles (RLS and RPC checked separately).
+   - Verify rollback companions (`*-rollback.sql`) cleanly restore exact pre-change definitions and verify no new residual synthetic rows, grants or Storage objects; preserve previously retained fixtures.
    - Apply both approved fixes as timestamped files under `supabase/migrations/` (after `db push` / SQL Editor application records them in `supabase_migrations.schema_migrations`), then run `docs/sql/stage6-security-catalog-gate.sql` (`failed IS NULL`, `7/7`), `docs/sql/stage6-storage-role-matrix.sql` (`120/120`), `docs/sql/stage6a-w08-cross-role-regression.sql` (`24/24`), and `docs/sql/stage6-batch1-full-role-matrix-verify.sql` (`ROLLBACK` only).
 
 ---
@@ -66,10 +65,29 @@ Current `wow-merchant-e2e` holds only 3 non-admin accounts (`OWNER`, `NONOWNER`,
 
 ### 4.2 Seeding Sequence via Approved Application RPCs (Non-Financial)
 
-1. Temporarily assign `ADM_REVIEWER` / `super_admin` in `wow_private.admin_members` (logged with timestamp, operator, and expiry).
+1. Use distinct dedicated reviewer and super_admin QA identities for only their approved cases. Require separate scoped grant/revocation approval and an operator-controlled expiry/revocation plan, not a standing grant or elevating the reviewer to super_admin by default.
 2. Configure synthetic `BASIC` plan (`price=5000, currency='YER', duration_days=30, active=true`) via `wow_admin_configure_subscription_plan`.
 3. Advance `BIZ-A` (already holding retained fixture) and second synthetic `BIZ-B` to `approved` via `wow_create_business_with_category` -> `wow_create_branch` -> `wow_submit_business_verification` -> `wow_admin_decide_business_verification` -> `wow_admin_set_business_categories`.
 4. Upload synthetic objects via authorized client sessions to the 4 writable buckets (`wow-business-media`, `wow-offer-media`, `wow-verification-evidence`, `wow-complaint-evidence`), recording exact bucket/key pairs in the Stage 7 Cleanup Registry (since `storage.objects` has no client `DELETE` policy).
 5. Create draft & published offers (`wow_create_offer`, `wow_save_offer_draft`, `wow_save_offer_evidence_draft`, `wow_attach_offer_media`, `wow_submit_offer`, `wow_admin_decide_offer`) and start trial (`wow_activate_business_trial`) + non-financial paid payment decision on `BIZ-B` (`wow_request_paid_subscription`, `wow_submit_subscription_payment`, `wow_admin_decide_subscription_payment` with `proof_key IS NULL`).
 6. Submit synthetic rating (`wow_rate_offer`), complaint with evidence (`wow_submit_complaint` / `wow_attach_complaint_evidence`), merchant response request (`wow_admin_request_merchant_response`), proprietor reply (`wow_merchant_respond_complaint`), and moderation/closure (`wow_admin_update_complaint`).
-7. Execute expanded CI/Playwright matrix covering W00–W09 end-to-end transitions; terminate all Clerk sessions; immediately set `is_active=false` on temporary `ADM_VIEWER`/`ADM_REVIEWER`/`ADM_CONFLICT` rows (`DELETE` audit rows preserved as needed or reverted per runbook); preserve synthetic business/offer/complaint/storage records for Stage 7 cleanup.
+7. Execute expanded CI/Playwright matrix covering W00–W09 end-to-end transitions; terminate all Clerk sessions; immediately deactivate temporary administrative memberships (including any explicitly approved QA super_admin) and revoke temporary employee memberships; preserve audit rows; preserve synthetic business/offer/complaint/storage records for Stage 7 cleanup.
+
+
+## 5. Independent Development SQL verification — 2026-11-30
+
+ChatGPT reviewer used its existing authorized Development SQL connection, not AGY's read-only MCP. Both proposals remain unapplied permanently. Executed exact proposal DDL and test bodies inside one transaction per suite, ending in ROLLBACK; no external payment, Storage binary writes or real Clerk sessions in these SQL tests.
+
+| Suite | Actual result |
+|---|---|
+| Offer evidence regression, original PR #118 | 27/27 |
+| Representative draft regression, original PR #118 | 7/7 roles (each RLS and RPC) |
+| Expanded offer evidence regression with independent/affiliated super_admin | 33/33 |
+| Expanded representative draft regression with independent/affiliated super_admin | 9/9 roles (each RLS and RPC) |
+| Both proposals plus full Batch 1 SQL matrix | 7/7 grouped cases |
+| Both proposals plus storage role matrix | 120/120, 20 allowed reads, 6 allowed uploads |
+| Both proposals plus security catalog gate | 7/7, failed=NULL |
+| Both proposals plus W08 cross-role regression | 24/24 |
+| Proposal + explicit rollback companion (both separately) | Function-definition hashes and ACLs match baseline; representative policy hash matches baseline |
+
+The expanded test files contain the exact tested role additions. Initial inventory 13 users, 3 businesses, 1 retained Storage object; post-rollback verification preserved the baseline and showed zero matching synthetic users/admin memberships. The tests simulate authenticated roles with SQL claims; they do not certify live signed role HTTP, positive physical uploads, all functional journeys or deployment. Permanent migrations require verified recoverable Development backup/snapshot and reviewed migration application. Existing read-only AGY connection stays unchanged; no need to share DB or Clerk secrets in chat. PR CI must be rerun for the updated branch. Do not close Batch 1 until remaining live acceptance gates pass.
