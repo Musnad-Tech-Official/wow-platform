@@ -338,7 +338,7 @@ async function captureW06AdminViews(browser, adminIdentity) {
 // Retain the exact synthetic QA object until the pre-release cleanup gate.
 // The main-only manual live-auth opt-in now includes this bounded fixture.
 async function verifyW06StorageHttp(owner,nonowner,candidate,fixture) {
-  const {verifyRetainedStorage}=require('./lib/stage6-retained-storage.cjs');
+  const {verifyRetainedStorage,verifyAllBucketsBoundary}=require('./lib/stage6-retained-storage.cjs');
   assert.equal(owner.id,users[0][1]);
   assert.equal(nonowner.id,users[1][1]);
   assert.equal(candidate.id,users[2][1]);
@@ -361,6 +361,10 @@ async function verifyW06StorageHttp(owner,nonowner,candidate,fixture) {
     project:supabase,business:fixture.businessId,owner:owner.id,request,
     reviewer:process.env.WOW_E2E_EXPECT_ADMIN_REVIEWER==='true',
     download:url=>fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)})
+  });
+  await verifyAllBucketsBoundary({
+    project:supabase,business:fixture.businessId,
+    owner:owner.id,nonowner:nonowner.id,candidate:candidate.id,request,
   });
 }
 
@@ -551,7 +555,40 @@ test('real Clerk OTP and Supabase RLS use distinct live identities',{timeout:480
     await logoutUi.goto(origin()+'/offers',{waitUntil:'domcontentloaded'});
     await logoutUi.getByText('تسجيل الدخول مطلوب',{exact:true}).first().waitFor({timeout:30000});
     assert.equal(await logoutUi.getByText('إدارة العروض',{exact:true}).count(),0,'Workspace exposed after logout');
-    console.log('PASS: real signed owner logout, reload and protected offers denial.');
+    logoutCheckpoint='same-browser-account-switch';
+    const switchedToken=await login(sessions[0].page,users[1][0]);
+    assert.equal(sub(switchedToken),users[1][1],'Switched browser session subject mismatch');
+    assert.notEqual(sub(switchedToken),users[0][1],'Switched browser retained prior owner identity');
+    for(const targetPath of ['/', '/?businessId='+fixture.businessId, '/offers?businessId='+fixture.businessId]){
+      await logoutUi.goto(origin()+targetPath,{waitUntil:'domcontentloaded'});
+      await logoutUi.waitForFunction(()=>Boolean(window.Clerk?.loaded&&window.Clerk?.session),null,{timeout:30000});
+      await logoutUi.waitForFunction(()=>{
+        const text=document.body?.innerText||'';
+        return text.trim().length>0 && !text.includes('جارٍ التحقق من تسجيل الدخول...');
+      },null,{timeout:30000});
+      assert.equal(await logoutUi.getByText(E2E_NAME,{exact:true}).count(),0,'Owner business leaked after same-browser account switch on '+targetPath);
+      const storageLeaks=await logoutUi.evaluate(({ownerId,businessId,businessName})=>{
+        const hits=[];
+        for(const storeName of ['localStorage','sessionStorage']){
+          let store;try{store=window[storeName];}catch{continue;}
+          if(!store)continue;
+          for(let i=0;i<store.length;i++){
+            const k=store.key(i);
+            const v=k?store.getItem(k)||'':'';
+            const isClerkKey=Boolean(k&&/^(__)?clerk/i.test(k));
+            if(v.includes(businessId)||v.includes(businessName)||(!isClerkKey&&v.includes(ownerId)))hits.push(storeName+':'+k);
+          }
+        }
+        return hits;
+      },{ownerId:users[0][1],businessId:fixture.businessId,businessName:E2E_NAME});
+      assert.deepEqual(storageLeaks,[],'Prior owner cache persisted in web storage after switch: '+storageLeaks.join(','));
+    }
+    logoutCheckpoint='switch-end-session';
+    await endSession(sessions[0].page);
+    await logoutUi.reload({waitUntil:'domcontentloaded'});
+    await logoutUi.getByText('تسجيل الدخول مطلوب',{exact:true}).first().waitFor({timeout:30000});
+    assert.equal(await logoutUi.getByText(E2E_NAME,{exact:true}).count(),0,'Owner data remains after switched logout');
+    console.log('PASS: real signed owner logout, same-browser account switch cache isolation, and protected offers denial.');
   } catch(error) {
     remainingFailures.push('logout');
     console.log('FAIL: protected logout stage '+logoutCheckpoint+' ['+(error?.code==='ERR_ASSERTION'?'assertion':'runtime')+']');

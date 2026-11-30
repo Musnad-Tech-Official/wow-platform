@@ -79,6 +79,7 @@ export function useCreateBusiness() {
     onSuccess: async businessId => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.mine(context.userId), exact: true }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.accessible(context.userId), exact: true }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.detail(businessId, context.userId) }),
       ]);
     },
@@ -94,6 +95,7 @@ export function useCreateBusinessWithCategory() {
     onSuccess: async businessId => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.mine(context.userId), exact: true }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.accessible(context.userId), exact: true }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.detail(businessId, context.userId) }),
       ]);
     },
@@ -109,6 +111,7 @@ export function useUpdateBusinessDraft() {
     onSuccess: async (_data, variables) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.mine(context.userId), exact: true }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.accessible(context.userId), exact: true }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.detail(variables.businessId, context.userId) }),
       ]);
     },

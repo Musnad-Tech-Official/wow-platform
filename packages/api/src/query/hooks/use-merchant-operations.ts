@@ -59,6 +59,7 @@ export function useSetBusinessPause() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.detail(input.businessId, context.userId) }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.mine(context.userId) }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.accessible(context.userId), exact: true }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.offers.merchantRoot(context.userId) }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.discovery.root() }),
       ]);
@@ -92,6 +93,7 @@ export function useUpdateMerchantDraft() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.detail(input.businessId, context.userId) }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.mine(context.userId) }),
+        queryClient.invalidateQueries({ queryKey: wowQueryKeys.businesses.accessible(context.userId), exact: true }),
         queryClient.invalidateQueries({ queryKey: wowQueryKeys.branches.business(input.businessId, context.userId) }),
       ]);
     },
