@@ -7,6 +7,7 @@ const { spawnSync } = require('node:child_process');
 const {
   PNG,
   PDF,
+  assertUploadDenied,
   verifyExtendedWritableStorage,
   verifyExtendedRoleAndWorkflowMatrix,
 } = require('./lib/stage6-batch1-extended.cjs');
@@ -87,6 +88,7 @@ test('Extended 4 writable buckets + reserved bucket handle upload, signed read, 
     }
     if (opts.bytes) {
       if (!canUpload(actor, bucket, key)) return json({ code: 'Unauthorized' }, 403);
+      if (store.has(`${bucket}:${key}`)) return json({ code: 'KeyAlreadyExists' }, 409);
       store.set(`${bucket}:${key}`, Buffer.from(opts.bytes));
       return json({});
     }
@@ -164,6 +166,7 @@ test('Extended 12-role RPC and workflow matrix enforces conflict, viewer, branch
     if (actor === 'empUnassigned' && fn === 'wow_create_offer') return { ok: true, status: 200, code: null, data: '88888888-8888-4888-8888-888888888888' };
     if (actor === 'empUnassigned' && fn === 'wow_save_offer_draft') return { ok: false, status: 403, code: '42501', data: {} };
     if (actor === 'empAssigned' && /pause/.test(fn)) return { ok: false, status: 403, code: '42501', data: {} };
+    if (actor === 'custA' && fn === 'wow_get_my_complaints') return { ok: true, status: 200, code: null, data: [{ id: fixtures.openComplaintId }] };
     if (actor === 'custB' && fn === 'wow_get_my_complaints') return { ok: true, status: 200, code: null, data: [] };
     if (actor === 'owner' && fn === 'wow_merchant_get_complaint') {
       return { ok: true, status: 200, code: null, data: { id: fixtures.openComplaintId, description: 'Generic merchant safe summary', updates: [] } };
@@ -176,4 +179,14 @@ test('Extended 12-role RPC and workflow matrix enforces conflict, viewer, branch
 
   const out = await verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult });
   assert.equal(out.passed.length, 6);
+});
+
+
+test('Fresh-key upload checks reject duplicate, missing, malformed and generic unauthorized evidence', async () => {
+  const response = (body, status) => new Response(JSON.stringify(body), { status });
+  await assertUploadDenied(response({ code: 'AccessDenied' }, 400), 'permission');
+  await assert.rejects(assertUploadDenied(response({ code: 'KeyAlreadyExists' }, 409), 'duplicate'), /permission denial/);
+  await assert.rejects(assertUploadDenied(response({ code: 'NoSuchKey' }, 404), 'missing'), /permission denial/);
+  await assert.rejects(assertUploadDenied(response({ code: 'InvalidJWT' }, 401), 'invalid signed actor'), /permission denial/);
+  await assert.rejects(assertUploadDenied(response({ code: 'InvalidMimeType' }, 400), 'mime'), /permission denial/);
 });
