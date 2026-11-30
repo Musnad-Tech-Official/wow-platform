@@ -15,14 +15,17 @@ DECLARE
   x text := substr(md5(random()::text),1,16);
   u_owner text := 'qa6_oe_own_'||x;
   u_emp text := 'qa6_oe_emp_'||x;
+  u_emp2 text := 'qa6_oe_ep2_'||x;
   u_revoked text := 'qa6_oe_rev_'||x;
   u_other text := 'qa6_oe_oth_'||x;
   u_rev text := 'qa6_oe_adm_'||x;
   u_view text := 'qa6_oe_vw_'||x;
   u_conf text := 'qa6_oe_cnf_'||x;
+  u_susp_rev text := 'qa6_oe_srv_'||x;
   biz uuid := gen_random_uuid();
   br uuid := gen_random_uuid();
   mem uuid;
+  mem2 uuid;
   off_id uuid;
   ver_id uuid;
   payload jsonb;
@@ -31,21 +34,23 @@ DECLARE
   k_revoked_unattached text;
 BEGIN
   INSERT INTO public.users(id,account_status) VALUES
-    (u_owner,'active'),(u_emp,'active'),(u_revoked,'active'),
-    (u_other,'active'),(u_rev,'active'),(u_view,'active'),(u_conf,'active');
+    (u_owner,'active'),(u_emp,'active'),(u_emp2,'active'),(u_revoked,'active'),
+    (u_other,'active'),(u_rev,'active'),(u_view,'active'),(u_conf,'active'),(u_susp_rev,'suspended');
   INSERT INTO wow_private.admin_members(user_id,role,is_active) VALUES
-    (u_rev,'reviewer',true),(u_view,'viewer',true),(u_conf,'reviewer',true);
+    (u_rev,'reviewer',true),(u_view,'viewer',true),(u_conf,'reviewer',true),(u_susp_rev,'reviewer',true);
   INSERT INTO public.businesses(id,owner_user_id,name,status,approved_at) VALUES
     (biz,u_owner,'QA6 Offer Evidence Biz','approved',now());
-  INSERT INTO public.business_members(business_id,user_id,role,status,can_draft,can_submit,can_pause,can_monitor) VALUES
-    (biz,u_owner,'owner','active',true,true,true,true),
-    (biz,u_revoked,'employee','revoked',true,false,false,false),
-    (biz,u_conf,'employee','active',false,false,false,false);
+  INSERT INTO public.business_members(business_id,user_id,role,status,revoked_at,can_draft,can_submit,can_pause,can_monitor) VALUES
+    (biz,u_owner,'owner','active',NULL,true,true,true,true),
+    (biz,u_revoked,'employee','revoked',now(),true,false,false,false),
+    (biz,u_conf,'employee','active',NULL,false,false,false,false);
   INSERT INTO public.business_members(business_id,user_id,role,status,can_draft,can_submit,can_pause,can_monitor) VALUES
     (biz,u_emp,'employee','active',true,false,false,false) RETURNING id INTO mem;
+  INSERT INTO public.business_members(business_id,user_id,role,status,can_draft,can_submit,can_pause,can_monitor) VALUES
+    (biz,u_emp2,'employee','active',true,false,false,false) RETURNING id INTO mem2;
   INSERT INTO public.business_branches(id,business_id,name,city,address_line,status,approved_at) VALUES
     (br,biz,'QA Branch','Aden','QA Addr','approved',now());
-  INSERT INTO public.business_member_branches(member_id,business_id,branch_id) VALUES (mem,biz,br);
+  INSERT INTO public.business_member_branches(member_id,business_id,branch_id) VALUES (mem,biz,br),(mem2,biz,br);
   payload := jsonb_build_object(
     'title','QA Draft','offer_kind','product','currency','YER',
     'items',jsonb_build_array(jsonb_build_object('item_type','product','name','QA Item')),
@@ -60,8 +65,8 @@ BEGIN
   INSERT INTO wow_private.offer_evidence_drafts(offer_version_id,offer_id,documents,updated_by_user_id)
     VALUES (ver_id,off_id,jsonb_build_array(jsonb_build_object('storageKey',k_attached)),u_emp);
   INSERT INTO qa6_oe_actors VALUES
-    ('owner',u_owner),('employee',u_emp),('revoked',u_revoked),
-    ('other',u_other),('reviewer',u_rev),('viewer',u_view),('conflicted',u_conf);
+    ('owner',u_owner),('employee',u_emp),('other_employee',u_emp2),('revoked',u_revoked),
+    ('other',u_other),('reviewer',u_rev),('viewer',u_view),('conflicted',u_conf),('suspended_reviewer',u_susp_rev);
   INSERT INTO qa6_oe_keys VALUES
     ('attached',k_attached),('emp_staged',k_emp_staged),('revoked_unattached',k_revoked_unattached);
 END $seed$;
