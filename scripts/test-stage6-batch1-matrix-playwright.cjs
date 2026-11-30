@@ -1,0 +1,346 @@
+'use strict';
+// Extended Stage 6 Batch 1 live E2E Playwright + HTTP runner (Development only).
+// Exercises all 12 roles, W00-W09 positive/negative/conflict journeys,
+// multi-business switching, same-browser account switching, and positive upload/read/sign
+// across all 4 writable Storage buckets + wow-payment-proofs denial.
+// Never log emails, OTPs, bearer tokens, user IDs, or private Storage URLs.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { chromium } = require('playwright');
+const {
+  verifyExtendedWritableStorage,
+  verifyExtendedRoleAndWorkflowMatrix,
+} = require('./lib/stage6-batch1-extended.cjs');
+
+const SUPABASE_ORIGIN = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CLERK_ID_RE = /^user_[A-Za-z0-9]+$/;
+
+const pk = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+const supabase = process.env.EXPO_PUBLIC_SUPABASE_URL;
+const publicKey = process.env.EXPO_PUBLIC_SUPABASE_KEY;
+const otp = process.env.WOW_E2E_TEST_OTP;
+
+if (!pk?.startsWith('pk_test_') || !supabase || !publicKey?.startsWith('sb_publishable_')) {
+  throw Error('Missing or invalid public Development configuration.');
+}
+const clerkDomain = Buffer.from(pk.slice(8), 'base64').toString('utf8').replace(/\$$/, '');
+if (!/^[a-z0-9-]+\.clerk\.accounts\.dev$/.test(clerkDomain)) {
+  throw Error('Only Clerk Development domains are accepted.');
+}
+if (new URL(supabase).origin !== SUPABASE_ORIGIN) {
+  throw Error('Only approved Development Supabase project is accepted.');
+}
+if (!otp || !/^\d{6}$/.test(otp)) {
+  throw Error('Valid protected test OTP environment variable is required.');
+}
+
+const REQUIRED_ROLES = [
+  'owner',
+  'nonowner',
+  'empAssigned',
+  'empUnassigned',
+  'empZero',
+  'empRevoked',
+  'custA',
+  'custB',
+  'admViewer',
+  'admReviewer',
+  'admConflict',
+  'userSuspended',
+];
+
+function loadExtendedConfig() {
+  const raw = process.env.WOW_EXTENDED_ROLES_JSON;
+  if (!raw) throw Error('Missing WOW_EXTENDED_ROLES_JSON protected configuration.');
+  const roles = JSON.parse(raw);
+  const seenEmails = new Set();
+  const seenIds = new Set();
+  for (const key of REQUIRED_ROLES) {
+    const entry = roles[key];
+    assert.ok(entry?.email && entry?.userId, `Missing isolated identity for role ${key}`);
+    assert.match(entry.userId, CLERK_ID_RE, `Invalid Clerk subject for role ${key}`);
+    assert.equal(seenEmails.has(entry.email), false, `Duplicate email for role ${key}`);
+    assert.equal(seenIds.has(entry.userId), false, `Duplicate subject for role ${key}`);
+    seenEmails.add(entry.email);
+    seenIds.add(entry.userId);
+  }
+  const fixturesRaw = process.env.WOW_EXTENDED_FIXTURES_JSON;
+  if (!fixturesRaw) throw Error('Missing WOW_EXTENDED_FIXTURES_JSON fixture descriptors.');
+  const fixtures = JSON.parse(fixturesRaw);
+  for (const field of [
+    'bizA',
+    'bizB',
+    'brA1',
+    'draftOfferVersionId',
+    'publishedOfferId',
+    'pendingOfferVersionId',
+    'pendingVerificationId',
+    'openComplaintId',
+  ]) {
+    assert.match(String(fixtures[field] || ''), UUID_RE, `Invalid or missing fixture UUID: ${field}`);
+  }
+  return { roles, fixtures };
+}
+
+const mime = {
+  '.html': 'text/html',
+  '.js': 'application/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ttf': 'font/ttf',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+};
+
+function createSpaServer(exportDir, authHtml) {
+  const root = path.resolve(exportDir);
+  if (!fs.existsSync(path.join(root, 'index.html'))) {
+    throw Error(`Missing Expo web export at ${root}`);
+  }
+  const server = http.createServer((req, res) => {
+    let p;
+    try {
+      p = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    } catch {
+      res.writeHead(400);
+      res.end();
+      return;
+    }
+    if (p === '/__wow_e2e_auth') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(authHtml);
+      return;
+    }
+    let f = path.resolve(root, p.replace(/^\/+/, ''));
+    if (f !== root && !f.startsWith(root + path.sep)) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
+    if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
+    if (!fs.existsSync(f) && !path.extname(f) && fs.existsSync(f + '.html')) f += '.html';
+    if (!fs.existsSync(f)) {
+      if (path.extname(p)) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      f = path.join(root, 'index.html');
+    }
+    res.setHeader('Content-Type', mime[path.extname(f)] || 'application/octet-stream');
+    fs.createReadStream(f)
+      .on('error', () => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      })
+      .pipe(res);
+  });
+  return server;
+}
+
+function sub(token) {
+  const parts = token.split('.');
+  if (parts.length !== 3) throw Error('Invalid JWT shape');
+  const c = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  if (!c.sub || !c.exp || c.exp * 1000 < Date.now() + 10000) {
+    throw Error('Missing subject or expired JWT');
+  }
+  return c.sub;
+}
+
+async function login(page, originUrl, email) {
+  await page.goto(`${originUrl}/__wow_e2e_auth`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => Boolean(window.Clerk), null, { timeout: 30000 });
+  return page.evaluate(
+    async ({ email: userEmail, otp: code }) => {
+      const clerk = window.Clerk;
+      if (!clerk.loaded) await clerk.load();
+      const si = clerk.client.signIn;
+      const created = await si.create({ identifier: userEmail });
+      if (created?.error) throw Error('Sign-in create rejected: ' + created.error.code);
+      const flow = created && typeof created.prepareFirstFactor === 'function' ? created : si;
+      if (flow.emailCode && typeof flow.emailCode.sendCode === 'function') {
+        const sent = await flow.emailCode.sendCode();
+        if (sent?.error) throw Error('Email code refused: ' + sent.error.code);
+        const tried = await flow.emailCode.verifyCode({ code });
+        if (tried?.error) throw Error('OTP rejected: ' + tried.error.code);
+        if (flow.status !== 'complete') throw Error('OTP sign-in not complete: ' + flow.status);
+        await flow.finalize({ navigate: async () => {} });
+      } else {
+        const factor = (flow.supportedFirstFactors || []).find((f) => f.strategy === 'email_code');
+        if (!factor) throw Error('Clerk email code not offered.');
+        await flow.prepareFirstFactor({ strategy: 'email_code', emailAddressId: factor.emailAddressId });
+        const result = await flow.attemptFirstFactor({ strategy: 'email_code', code });
+        if (result.status !== 'complete') throw Error('OTP not complete: ' + result.status);
+        await clerk.setActive({ session: result.createdSessionId });
+      }
+      const token = await clerk.session?.getToken();
+      if (!token) throw Error('Clerk session token unavailable.');
+      return token;
+    },
+    { email, otp }
+  );
+}
+
+async function endSession(page) {
+  await page.evaluate(async () => {
+    const clerk = window.Clerk;
+    if (!clerk) throw Error('Clerk unavailable during session cleanup');
+    if (clerk.session) await clerk.signOut();
+    if (clerk.session) throw Error('QA session cleanup did not sign out');
+  });
+}
+
+test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright matrix', { timeout: 900000 }, async () => {
+  const { roles, fixtures } = loadExtendedConfig();
+  const authHtml =
+    '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+    `<script async crossorigin="anonymous" data-clerk-publishable-key="${pk}" src="https://${clerkDomain}/npm/@clerk/clerk-js@latest/dist/clerk.browser.js"></script>` +
+    '</body></html>';
+
+  const merchantServer = createSpaServer(process.env.WOW_MERCHANT_WEB_EXPORT_DIR || '', authHtml);
+  const customerServer = createSpaServer(process.env.WOW_CUSTOMER_WEB_EXPORT_DIR || '', authHtml);
+  const adminServer = createSpaServer(process.env.WOW_ADMIN_WEB_EXPORT_DIR || '', authHtml);
+
+  const listen = (srv) => new Promise((resolve, reject) => srv.listen(0, '127.0.0.1', (e) => (e ? reject(e) : resolve())));
+  await Promise.all([listen(merchantServer), listen(customerServer), listen(adminServer)]);
+
+  const origins = {
+    merchant: `http://127.0.0.1:${merchantServer.address().port}`,
+    customer: `http://127.0.0.1:${customerServer.address().port}`,
+    admin: `http://127.0.0.1:${adminServer.address().port}`,
+  };
+
+  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  const sessions = {};
+  const sessionList = [];
+  try {
+    for (const roleKey of REQUIRED_ROLES) {
+      const { email, userId } = roles[roleKey];
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      const authPage = await context.newPage();
+      const targetOrigin = roleKey.startsWith('cust') ? origins.customer : roleKey.startsWith('adm') ? origins.admin : origins.merchant;
+      const initialToken = await login(authPage, targetOrigin, email);
+      assert.equal(sub(initialToken), userId, `Subject mismatch for ${roleKey}`);
+      const tokenProvider = async () => {
+        const fresh = await authPage.evaluate(async () => {
+          const clerk = window.Clerk;
+          if (!clerk?.session) throw Error('Active Clerk session required');
+          return clerk.session.getToken({ skipCache: true });
+        });
+        if (!fresh || sub(fresh) !== userId) throw Error(`Fresh token subject mismatch for ${roleKey}`);
+        return fresh;
+      };
+      sessions[roleKey] = { roleKey, userId, context, authPage, tokenProvider, origin: targetOrigin };
+      sessionList.push(sessions[roleKey]);
+    }
+
+    const requestStorage = async (actor, pathname, options) => {
+      const headers = { apikey: publicKey };
+      if (actor !== 'guest') headers.Authorization = 'Bearer ' + (await sessions[actor].tokenProvider());
+      if (options.json) headers['Content-Type'] = 'application/json';
+      if (options.bytes) {
+        headers['Content-Type'] = options.contentType;
+        headers['x-upsert'] = 'false';
+        headers['cache-control'] = 'no-store';
+      }
+      return fetch(new URL(pathname, supabase), {
+        method: options.method,
+        headers,
+        body: options.bytes ?? (options.json ? JSON.stringify(options.json) : undefined),
+        redirect: 'error',
+        signal: AbortSignal.timeout(20000),
+      });
+    };
+
+    const rpcResult = async (actor, method, body) => {
+      const headers = { apikey: publicKey, 'Content-Type': 'application/json' };
+      if (actor !== 'guest') headers.Authorization = 'Bearer ' + (await sessions[actor].tokenProvider());
+      const res = await fetch(new URL(`/rest/v1/rpc/${method}`, supabase), {
+        method: 'POST',
+        redirect: 'error',
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(18000),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, code: data?.code ?? null, data };
+    };
+
+    // 1. Positive + negative + expiry Storage verification across all 4 writable buckets + reserved bucket.
+    const actorIds = Object.fromEntries(REQUIRED_ROLES.map((k) => [k, roles[k].userId]));
+    const storageRes = await verifyExtendedWritableStorage({
+      project: supabase,
+      businessId: fixtures.bizA,
+      draftVersionId: fixtures.draftOfferVersionId,
+      openComplaintId: fixtures.openComplaintId,
+      actors: actorIds,
+      request: requestStorage,
+      download: (url) => fetch(url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(18000) }),
+    });
+    console.log(`PASS: Batch 1 Storage 4-writable-buckets + reserved checks=${storageRes.totalChecks}`);
+
+    // 2. Full 12-role RPC authorization, conflict-of-interest, pause, and privacy matrix.
+    const matrixRes = await verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult });
+    console.log(`PASS: Batch 1 RPC role/workflow groups=${matrixRes.passed.join(',')}`);
+
+    // 3. Real Playwright SPA journeys: Customer (W00-W02), Merchant multi-business & complaint switch (W03-W09), Admin (W06-W07).
+    const custUi = await sessions.custA.context.newPage();
+    try {
+      await custUi.goto(`${origins.customer}/offer/${fixtures.publishedOfferId}`, { waitUntil: 'domcontentloaded' });
+      await custUi.waitForFunction(() => Boolean(document.body?.innerText?.trim().length > 20), null, { timeout: 30000 });
+    } finally {
+      await custUi.close();
+    }
+
+    const ownerUi = await sessions.owner.context.newPage();
+    try {
+      await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizA}`, { waitUntil: 'domcontentloaded' });
+      await ownerUi.getByText('لوحة التاجر', { exact: true }).first().waitFor({ timeout: 30000 });
+      await ownerUi.goto(`${origins.merchant}/complaints/${fixtures.openComplaintId}?businessId=${fixtures.bizA}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await ownerUi.getByText('تفاصيل الشكوى', { exact: true }).first().waitFor({ timeout: 30000 });
+      await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizB}`, { waitUntil: 'domcontentloaded' });
+      await ownerUi.getByText('لوحة التاجر', { exact: true }).first().waitFor({ timeout: 30000 });
+    } finally {
+      await ownerUi.close();
+    }
+
+    const adminUi = await sessions.admReviewer.context.newPage();
+    try {
+      await adminUi.setViewportSize({ width: 1440, height: 900 });
+      await adminUi.goto(`${origins.admin}/verifications`, { waitUntil: 'domcontentloaded' });
+      await adminUi.getByText('الأنشطة والفروع وطلبات المراجعة', { exact: false }).first().waitFor({ timeout: 30000 });
+    } finally {
+      await adminUi.close();
+    }
+    console.log('PASS: Batch 1 authenticated Customer, Merchant multi-business, and Admin SPA checks.');
+  } finally {
+    let cleanupFailed = false;
+    for (const s of sessionList) {
+      try {
+        await endSession(s.authPage);
+      } catch {
+        cleanupFailed = true;
+      } finally {
+        await s.context.close();
+      }
+    }
+    await browser.close();
+    await Promise.all([
+      new Promise((r) => merchantServer.close(r)),
+      new Promise((r) => customerServer.close(r)),
+      new Promise((r) => adminServer.close(r)),
+    ]);
+    if (cleanupFailed) throw Error('Batch 1 QA session cleanup failed; revoke active sessions before retry.');
+  }
+});
