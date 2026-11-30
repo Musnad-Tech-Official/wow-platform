@@ -22,6 +22,8 @@ DECLARE
   u_view text := 'qa6_oe_vw_'||x;
   u_conf text := 'qa6_oe_cnf_'||x;
   u_susp_rev text := 'qa6_oe_srv_'||x;
+  u_super text := 'qa6_oe_sup_'||x;
+  u_super_conf text := 'qa6_oe_sc_'||x;
   biz uuid := gen_random_uuid();
   br uuid := gen_random_uuid();
   mem uuid;
@@ -35,15 +37,16 @@ DECLARE
 BEGIN
   INSERT INTO public.users(id,account_status) VALUES
     (u_owner,'active'),(u_emp,'active'),(u_emp2,'active'),(u_revoked,'active'),
-    (u_other,'active'),(u_rev,'active'),(u_view,'active'),(u_conf,'active'),(u_susp_rev,'suspended');
+    (u_other,'active'),(u_rev,'active'),(u_view,'active'),(u_conf,'active'),(u_susp_rev,'suspended'),(u_super,'active'),(u_super_conf,'active');
   INSERT INTO wow_private.admin_members(user_id,role,is_active) VALUES
-    (u_rev,'reviewer',true),(u_view,'viewer',true),(u_conf,'reviewer',true),(u_susp_rev,'reviewer',true);
+    (u_rev,'reviewer',true),(u_view,'viewer',true),(u_conf,'reviewer',true),(u_susp_rev,'reviewer',true),(u_super,'super_admin',true),(u_super_conf,'super_admin',true);
   INSERT INTO public.businesses(id,owner_user_id,name,status,approved_at) VALUES
     (biz,u_owner,'QA6 Offer Evidence Biz','approved',now());
   INSERT INTO public.business_members(business_id,user_id,role,status,revoked_at,can_draft,can_submit,can_pause,can_monitor) VALUES
     (biz,u_owner,'owner','active',NULL,true,true,true,true),
     (biz,u_revoked,'employee','revoked',now(),true,false,false,false),
-    (biz,u_conf,'employee','active',NULL,false,false,false,false);
+    (biz,u_conf,'employee','active',NULL,false,false,false,false),
+    (biz,u_super_conf,'employee','active',NULL,false,false,false,false);
   INSERT INTO public.business_members(business_id,user_id,role,status,can_draft,can_submit,can_pause,can_monitor) VALUES
     (biz,u_emp,'employee','active',true,false,false,false) RETURNING id INTO mem;
   INSERT INTO public.business_members(business_id,user_id,role,status,can_draft,can_submit,can_pause,can_monitor) VALUES
@@ -66,7 +69,7 @@ BEGIN
     VALUES (ver_id,off_id,jsonb_build_array(jsonb_build_object('storageKey',k_attached)),u_emp);
   INSERT INTO qa6_oe_actors VALUES
     ('owner',u_owner),('employee',u_emp),('other_employee',u_emp2),('revoked',u_revoked),
-    ('other',u_other),('reviewer',u_rev),('viewer',u_view),('conflicted',u_conf),('suspended_reviewer',u_susp_rev);
+    ('other',u_other),('reviewer',u_rev),('viewer',u_view),('conflicted',u_conf),('suspended_reviewer',u_susp_rev),('super_admin',u_super),('conflicted_super_admin',u_super_conf);
   INSERT INTO qa6_oe_keys VALUES
     ('attached',k_attached),('emp_staged',k_emp_staged),('revoked_unattached',k_revoked_unattached);
 END $seed$;
@@ -78,7 +81,7 @@ BEGIN
   FOR rec IN SELECT a.label AS actor, a.uid, k.label AS key_label, k.key FROM qa6_oe_actors a CROSS JOIN qa6_oe_keys k LOOP
     PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',rec.uid,'role','authenticated')::text,true);
     expected_ok := (
-      (rec.key_label='attached' AND rec.actor IN ('employee','owner','reviewer'))
+      (rec.key_label='attached' AND rec.actor IN ('employee','owner','reviewer','super_admin'))
       OR (rec.key_label='emp_staged' AND rec.actor='employee')
     );
     actual_ok := wow_private.can_read_wow_object('wow-verification-evidence',rec.key);
