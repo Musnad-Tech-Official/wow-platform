@@ -91,3 +91,16 @@ ChatGPT reviewer used its existing authorized Development SQL connection, not AG
 | Proposal + explicit rollback companion (both separately) | Function-definition hashes and ACLs match baseline; representative policy hash matches baseline |
 
 The expanded test files contain the exact tested role additions. Initial inventory 13 users, 3 businesses, 1 retained Storage object; post-rollback verification preserved the baseline and showed zero matching synthetic users/admin memberships. The tests simulate authenticated roles with SQL claims; they do not certify live signed role HTTP, positive physical uploads, all functional journeys or deployment. Permanent migrations require verified recoverable Development backup/snapshot and reviewed migration application. Existing read-only AGY connection stays unchanged; no need to share DB or Clerk secrets in chat. PR CI must be rerun for the updated branch. Do not close Batch 1 until remaining live acceptance gates pass.
+
+
+## 6. Applied Development migrations — 2026-11-30
+
+The project owner explicitly waived the full backup prerequisite for these two already rollback-tested Development fixes only. No full backup was created or verified; exact rollback SQL was previously tested. Production release backup/restore requirements are unchanged.
+
+Applied with the authorized Development migration API, both success=true, then confirmed migration history and actual function/policy definitions:
+- 20261130081848_stage6_offer_evidence_storage_rls_guard.sql
+- 20261130081903_stage6_representative_draft_conflict_guard.sql
+
+39 migrations recorded. The migration files added in this PR reproduce the applied SQL (header comment adjusted only). Do not reapply them manually. The earlier 'unapplied' and pre-change snapshot references in this historical runbook are superseded for these two fixes only.
+
+Post-application actual regression on deployed Development schema, no temporary proposal DDL: offer evidence 33/33; representative draft 9/9 roles (RLS and RPC); grouped batch matrix 7/7; Storage 120/120 (20 allowed reads, 6 allowed uploads); catalog 7/7 failed=NULL; W08 24/24. All test DML rolled back; inventory 13 users, 3 businesses, 0 offers, 1 retained Storage object, zero residual matching synthetic users/admin memberships. No production change, no extra persistent grants, no fixture deletion. Live signed extended roles, positive uploads and W01–W09 remain outstanding. Keep AGY MCP read-only; AGY can continue other safe tasks and plan provisioning with explicit account isolation and immediate revocation.
