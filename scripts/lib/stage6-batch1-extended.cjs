@@ -4,6 +4,7 @@
 //    Storage buckets (plus wow-payment-proofs reservation enforcement) with zero DELETE.
 // 2. Full 12-role W00-W09 workflow, conflict-of-interest, pause, and privacy matrix over real HTTP RPCs.
 const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
 const { resolveStorageSignedUrl } = require('./resolve-storage-signed-url.cjs');
 const {
   storageError,
@@ -26,6 +27,7 @@ const PDF = Buffer.from(
 
 function assertDevIds({ project, businessId, offerVersionId, complaintId, actorIds }) {
   assert.equal(new URL(project).origin, PROJECT, 'Only approved Development Supabase is permitted');
+  assert.equal(businessId, '6b092933-1b0e-4db8-91ec-e14733353736', 'Only approved retained QA business is permitted');
   for (const [label, id] of [
     ['businessId', businessId],
     ['offerVersionId', offerVersionId],
@@ -36,6 +38,14 @@ function assertDevIds({ project, businessId, offerVersionId, complaintId, actorI
   for (const [role, id] of Object.entries(actorIds || {})) {
     if (id !== undefined) assert.match(String(id), CLERK_ID_RE, 'Invalid Clerk subject ID for ' + role);
   }
+}
+
+async function assertUploadDenied(response, label, guest = false) {
+  assert.equal(response.ok, false, label + ' unexpectedly allowed');
+  const detail = await storageError(response);
+  assert.ok(!detail.conflict && !detail.missing && !detail.bucketNotPublic && !detail.invalidMime &&
+    [400, 401, 403].includes(response.status) && (detail.forbidden || (guest && detail.authRequired)),
+    label + ' must be a permission denial, not a missing/duplicate/invalid object HTTP ' + response.status);
 }
 
 async function ensureRetainedObject({ request, base, bucket, key, actor, bytes, contentType, exact }) {
@@ -244,16 +254,19 @@ async function verifyExtendedWritableStorage({
       const isGuest = deniedUploader === 'guest';
       checks.push([
         `${obj.name} ${deniedUploader} upload denied`,
-        async () =>
-          assertStorageDenied(
-            await request(deniedUploader, `${base}${obj.bucket}/${obj.key}`, {
+        async () => {
+          // Never probe a retained positive object: a duplicate conflict is not authorization evidence.
+          const probeKey = obj.key.replace(/[0-9a-f]{48}(?=\.[a-z]+$)/, randomBytes(24).toString('hex'));
+          await assertUploadDenied(
+            await request(deniedUploader, `${base}${obj.bucket}/${probeKey}`, {
               method: 'POST',
               bytes: obj.bytes,
               contentType: obj.contentType,
             }),
             `${obj.name} ${deniedUploader} upload`,
-            { guest: isGuest }
-          ),
+            isGuest
+          );
+        },
       ]);
     }
   }
@@ -279,18 +292,18 @@ async function verifyExtendedWritableStorage({
   for (const actor of ['owner', 'admReviewer', 'custA', 'guest']) {
     if (actor !== 'guest' && !actors[actor]) continue;
     const isGuest = actor === 'guest';
-    const pk = `payment-proofs/${businessId}/${actors.owner}/${hex}.pdf`;
+    const pk = `payment-proofs/${businessId}/${actors.owner}/${randomBytes(24).toString('hex')}.pdf`;
     checks.push([
       `wow-payment-proofs ${actor} upload denied`,
       async () =>
-        assertStorageDenied(
+        assertUploadDenied(
           await request(actor, `${base}wow-payment-proofs/${pk}`, {
             method: 'POST',
             bytes: PDF,
             contentType: 'application/pdf',
           }),
           `payment proof ${actor} upload`,
-          { guest: isGuest }
+          isGuest
         ),
     ]);
   }
@@ -302,7 +315,7 @@ async function verifyExtendedWritableStorage({
 function assertPrivilegeDenied(res, label) {
   assert.equal(res.ok, false, `SECURITY: ${label} unexpectedly succeeded`);
   assert.ok(
-    res.status === 401 || res.status === 403 || ['42501', 'P0001'].includes(String(res.code)),
+    [401, 403].includes(res.status) && String(res.code) === '42501',
     `${label} denied for unexpected reason HTTP ${res.status} code ${String(res.code)}`
   );
 }
@@ -393,7 +406,9 @@ async function verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult }) {
     );
   }
   const unassignedOffer = await rpcResult('empUnassigned', 'wow_create_offer', { p_business_id: bizA });
-  if (unassignedOffer.ok) {
+  assert.equal(unassignedOffer.ok, true, 'Assigned-to-other-branch employee must be able to create a scoped draft');
+  assert.match(String(unassignedOffer.data), UUID_RE, 'Expected created draft identifier');
+  {
     // empUnassigned has brA2 only; saving a draft targeting brA1 MUST be denied (42501).
     assertPrivilegeDenied(
       await rpcResult('empUnassigned', 'wow_save_offer_draft', {
@@ -423,6 +438,10 @@ async function verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult }) {
   // 4. Customer isolation & complaint privacy redaction.
   const myComplaintsB = await rpcResult('custB', 'wow_get_my_complaints', { p_limit: 50, p_offset: 0 });
   assert.equal(myComplaintsB.ok, true);
+  assert.ok(Array.isArray(myComplaintsB.data), 'Customer complaint list must be an array');
+  const myComplaintsA = await rpcResult('custA', 'wow_get_my_complaints', { p_limit: 50, p_offset: 0 });
+  assert.equal(myComplaintsA.ok, true);
+  assert.ok(Array.isArray(myComplaintsA.data) && myComplaintsA.data.some(c => c.id === openComplaintId), 'Customer A must see the actual fixture complaint');
   assert.equal(
     (myComplaintsB.data || []).some((c) => c.id === openComplaintId),
     false,
@@ -430,7 +449,8 @@ async function verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult }) {
   );
   const merchantCmp = await rpcResult('owner', 'wow_merchant_get_complaint', { p_complaint_id: openComplaintId });
   assert.equal(merchantCmp.ok, true, 'owner failed reading sanitized complaint projection');
-  const serializedCmp = JSON.stringify(merchantCmp.data || {});
+  assert.equal(merchantCmp.data?.id, openComplaintId, 'Merchant must read the intended complaint, not null or an unrelated row');
+  const serializedCmp = JSON.stringify(merchantCmp.data);
   assert.equal(
     Object.prototype.hasOwnProperty.call(merchantCmp.data || {}, 'user_id'),
     false,
@@ -482,6 +502,7 @@ module.exports = {
   PNG,
   PDF,
   ensureRetainedObject,
+  assertUploadDenied,
   verifyExtendedWritableStorage,
   verifyExtendedRoleAndWorkflowMatrix,
 };
