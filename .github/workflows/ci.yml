@@ -12,6 +12,11 @@ on:
         required: false
         type: boolean
         default: false
+      run_extended_batch1:
+        description: 'Run separately authorized isolated Development Batch 1 fixture checks'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -216,6 +221,51 @@ jobs:
           path: artifacts/admin-w06-real-clerk-screenshots/
           if-no-files-found: warn
           retention-days: 7
+  stage6-batch1-extended:
+    name: Extended Stage 6 Batch 1 signed Development acceptance
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.run_extended_batch1 == true
+    environment: wow-merchant-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      CI: 'true'
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_cG9saXNoZWQtYmFzaWxpc2stNzExNC5jbGVyay5hY2NvdW50cy5kZXYk
+      EXPO_PUBLIC_SUPABASE_URL: https://jfqmdnffqwkqevdhmtfi.supabase.co
+      EXPO_PUBLIC_SUPABASE_KEY: sb_publishable_pgfkQko0jzdH9WJKj4geMQ_9Nnibz0K
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.21.0
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Export three production-like web applications
+        run: |
+          for app in customer merchant admin; do
+            pnpm --filter "$app" exec expo export -p web --output-dir "$RUNNER_TEMP/wow-$app-extended"
+          done
+      - name: Execute approved synthetic fixture acceptance
+        env:
+          WOW_EXTENDED_ROLES_JSON: ${{ secrets.WOW_EXTENDED_ROLES_JSON }}
+          WOW_EXTENDED_FIXTURES_JSON: ${{ secrets.WOW_EXTENDED_FIXTURES_JSON }}
+          WOW_E2E_TEST_OTP: ${{ secrets.WOW_E2E_TEST_OTP }}
+        run: |
+          WOW_CUSTOMER_WEB_EXPORT_DIR="$RUNNER_TEMP/wow-customer-extended" \
+          WOW_MERCHANT_WEB_EXPORT_DIR="$RUNNER_TEMP/wow-merchant-extended" \
+          WOW_ADMIN_WEB_EXPORT_DIR="$RUNNER_TEMP/wow-admin-extended" \
+          node scripts/test-stage6-batch1-matrix-playwright.cjs
+
   merchant-production-preview:
     name: Production Expo web rejects crafted preview guest links
     needs: verify
