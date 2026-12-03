@@ -71,30 +71,138 @@ test('lockfile registry tarball entries have verified integrity', () => {
   assert.match(picker[1], /integrity: sha512-[A-Za-z0-9+/]+={0,2}/);
 });
 
-test('CI public gates need no secrets; live auth is explicitly isolated', () => {
+// Approved protected job snapshots (canonical LF text, trailing whitespace trimmed).
+// A workflow change affecting these jobs requires independent security review.
+const protectedCIPolicies = [
+  {
+    "id": "merchant-live-clerk-auth",
+    "input": "run_live_auth",
+    "step": "Verify real Clerk sessions, Supabase RLS, and W06 reviewer UI",
+    "script": "scripts/test-merchant-live-auth-playwright.cjs",
+    "names": [
+      "WOW_E2E_CANDIDATE_EMAIL",
+      "WOW_E2E_CANDIDATE_USER_ID",
+      "WOW_E2E_NONOWNER_EMAIL",
+      "WOW_E2E_NONOWNER_USER_ID",
+      "WOW_E2E_OWNER_EMAIL",
+      "WOW_E2E_OWNER_USER_ID",
+      "WOW_E2E_TEST_OTP"
+    ],
+    "sha256": "6837496dc21373f39fc89edcbd9ca356bf4369e664aed867e57105616cb246e7"
+  },
+  {
+    "id": "stage6-batch1-extended",
+    "input": "run_extended_batch1",
+    "step": "Execute approved synthetic fixture acceptance",
+    "script": "scripts/test-stage6-batch1-matrix-playwright.cjs",
+    "names": [
+      "WOW_E2E_TEST_OTP",
+      "WOW_EXTENDED_FIXTURES_JSON",
+      "WOW_EXTENDED_ROLES_JSON"
+    ],
+    "sha256": "a99b0ed3f266061027fedbe4b2eaec2d3c296253769ff150255fd28ff965eb4b"
+  }
+];
+const hashCIBlock = text => require('node:crypto').createHash('sha256').update(text,'utf8').digest('hex');
+
+function parseCanonicalJobs(ci){
+ const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+ const lines=ci.replace(/\r\n/g,"\n").split("\n");
+ check(!lines.some(l=>/[\r\t]/.test(l)),"Workflow must use canonical spaces and line endings");
+ const top=lines.filter(l=>l.length&&!/^[ #]/.test(l));
+ const keys=top.map(l=>l.match(/^([a-z-]+):(?: |$)/)?.[1]);
+ check(JSON.stringify(keys)===JSON.stringify(["name","on","permissions","concurrency","jobs"]),"Unexpected or duplicate workflow top-level key");
+ const start=lines.indexOf("jobs:");
+ check(start>=0,"Missing canonical jobs map");
+ const jobs=new Map();let current=null;
+ for(let i=start+1;i<lines.length;i++){
+  const l=lines[i];const m=l.match(/^  ([a-z][a-z0-9-]*):$/);
+  if(m){check(!jobs.has(m[1]),"Duplicate workflow job: "+m[1]);current={start:i,lines:[l]};jobs.set(m[1],current);continue}
+  if(l.trim()&&!l.trimStart().startsWith("#"))check(current&&/^ {4}\S|^ {5,}\S/.test(l),"Noncanonical job boundary");
+  if(current)current.lines.push(l);
+ }
+ return {lines,jobs};
+}
+
+function assertProtectedCI(ci, hash, policies){
+ const check=(ok,msg)=>{if(!ok)throw Error(msg)};
+ const {lines,jobs}=parseCanonicalJobs(ci);
+ check(!/supabase db push|service_role|deploy:|\bpull_request_target\b/i.test(ci),"Forbidden privileged workflow operation or trigger");
+ check(/^  pull_request:\n    branches: \[main\]$/m.test(ci),"Missing main PR gate");
+ check(/^  push:\n    branches: \[main\]$/m.test(ci),"Missing main push gate");
+ const secretLines=new Set();
+ for(const policy of policies){
+  const job=jobs.get(policy.id);
+  check(job,"Missing protected job: "+policy.id);
+  const block=job.lines.join("\n").trimEnd();
+  // Pin the reviewed complete protected job, not a wildcard exception. Any
+  // protected job change requires explicit review of this policy and digest.
+  check(hash(block)===policy.sha256,"Protected job changed; security review required: "+policy.id);
+  const guard="    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs."+policy.input+" == true";
+  check(job.lines.filter(l=>l.startsWith("    if:")).length===1&&job.lines.includes(guard),"Incorrect dispatch guard: "+policy.id);
+  check(job.lines.filter(l=>l.startsWith("    environment:")).length===1&&job.lines.includes("    environment: wow-merchant-e2e"),"Incorrect protected environment: "+policy.id);
+  check(block.includes("\n    permissions:\n      contents: read\n"),"Missing least privilege permissions: "+policy.id);
+  check(block.includes("\n        with:\n          persist-credentials: false\n"),"Checkout must not retain credentials: "+policy.id);
+  const step=job.lines.indexOf("      - name: "+policy.step);
+  check(step>=0&&job.lines[step+1]==="        env:","Missing authorized secret-bearing step: "+policy.id);
+  const found=[];
+  let i=step+2;
+  for(;i<job.lines.length&&/^ {10}\S/.test(job.lines[i]);i++){
+   const m=job.lines[i].match(/^ {10}([A-Z0-9_]+): \$\{\{ secrets\.([A-Z0-9_]+) \}\}$/);
+   check(m&&m[1]===m[2],"Noncanonical secret binding: "+policy.id);
+   found.push(m[1]);secretLines.add(job.start+i);
+  }
+  check(JSON.stringify(found.sort())===JSON.stringify(policy.names),"Secret allowlist mismatch: "+policy.id);
+  check(/^ {8}run:/.test(job.lines[i]??"")&&block.includes(policy.script),"Unexpected protected command: "+policy.id);
+ }
+ // Inspect the whole workflow after removing only individually verified binding
+ // lines. This rejects bracket notation, indirect secret contexts, global
+ // secrets and any third secret-bearing job, not only dot notation.
+ for(let i=0;i<lines.length;i++){
+  if(!secretLines.has(i))check(!/\bsecrets\b/i.test(lines[i]),"Unexpected secret context at workflow line "+(i+1));
+ }
+}
+
+function protectedCIMutations(ci){
+ const protectedStart=ci.indexOf("  merchant-live-clerk-auth:\n");
+ const alterProtected=(from,to)=>ci.slice(0,protectedStart)+ci.slice(protectedStart).replace(from,to);
+ const secret="${"+"{ secrets.WOW_E2E_TEST_OTP }}";
+ const bracket="${"+"{ secrets['WOW_E2E_TEST_OTP'] }}";
+ return [
+  ["missing protected job",ci.replace("  stage6-batch1-extended:\n","  changed-job:\n")],
+  ["altered dispatch guard",ci.replace("inputs.run_extended_batch1 == true","inputs.run_extended_batch1 == true || true")],
+  ["wrong environment",ci.replace("    environment: wow-merchant-e2e","    environment: unprotected")],
+  ["excess permissions",alterProtected("    permissions:\n      contents: read","    permissions:\n      contents: write")],
+  ["extra protected secret",ci.replace("          WOW_EXTENDED_ROLES_JSON:",`          EXTRA: ${secret}\n          WOW_EXTENDED_ROLES_JSON:`)],
+  ["moved secret out of protected step",ci.replace("        env:\n          WOW_EXTENDED_ROLES_JSON:","      - name: Unexpected step\n        env:\n          WOW_EXTENDED_ROLES_JSON:")],
+  ["global secret",ci.replace("concurrency:\n",`env:\n  EXTRA: ${secret}\nconcurrency:\n`)],
+  ["third job secret",ci+`\n  unauthorized-job:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${secret}\n`],
+  ["bracket secret notation",ci+`\n  unauthorized-bracket:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${bracket}\n`],
+  ["duplicate protected job",ci+"\n  merchant-live-clerk-auth:\n    runs-on: ubuntu-latest\n"],
+  ["unsafe trigger",ci.replace("  pull_request:\n","  pull_request_target:\n")],
+  ["retained checkout credentials",alterProtected("          persist-credentials: false","          persist-credentials: true")]
+ ];
+}
+
+test('CI public gates need no secrets; both protected jobs are explicitly isolated', () => {
   const ci=read('.github/workflows/ci.yml');
   assert.match(ci,/pull_request:/);
   assert.match(ci,/pnpm install --frozen-lockfile/);
   assert.match(ci,/scripts\/test-repository-integrity\.cjs/);
   assert.match(ci,/scripts\/test-design-foundation\.cjs/);
   assert.match(ci,/scripts\/verify-ui-v08\.sh/);
-  // Ordinary PR/push gates must remain independent of secrets.
-  const live = ci.match(/^  merchant-live-clerk-auth:\n[\s\S]*?(?=^  [a-z][a-z0-9-]*:\s*$|(?![\s\S]))/m);
-  assert(live, 'Dedicated live-auth job must exist');
-  assert.doesNotMatch(ci.replace(live[0], ''), /\$\{\{\s*secrets\./i);
-  assert.doesNotMatch(ci, /supabase db push|service_role|deploy:|pull_request_target:/i);
-  assert.match(live[0], /if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main' && inputs\.run_live_auth == true/);
-  assert.match(live[0], /^    environment: wow-merchant-e2e$/m);
-  assert.match(live[0], /^      contents: read$/m);
-  const refs = [...live[0].matchAll(/\$\{\{\s*secrets\.([A-Z0-9_]+)\s*\}\}/g)].map(m => m[1]).sort();
-  assert.deepEqual(refs, [
-    'WOW_E2E_CANDIDATE_EMAIL', 'WOW_E2E_CANDIDATE_USER_ID',
-    'WOW_E2E_NONOWNER_EMAIL', 'WOW_E2E_NONOWNER_USER_ID',
-    'WOW_E2E_OWNER_EMAIL', 'WOW_E2E_OWNER_USER_ID', 'WOW_E2E_TEST_OTP',
-  ]);
+  assertProtectedCI(ci,hashCIBlock,protectedCIPolicies);
   const auth = read('scripts/test-merchant-live-auth-playwright.cjs');
   assert.doesNotMatch(auth, /\+clerk_test@|code:\s*['"]\d{6}['"]/i);
   assert.match(auth, /process\.env\.WOW_E2E_TEST_OTP/);
+});
+
+test('CI protected jobs reject adversarial workflow changes', () => {
+  const ci=read('.github/workflows/ci.yml');
+  for (const [name,modified] of protectedCIMutations(ci)) {
+    assert.notEqual(modified,ci,name+': mutation must change workflow');
+    assert.throws(()=>assertProtectedCI(modified,hashCIBlock,protectedCIPolicies),Error,name);
+  }
 });
 
 test('Codex and Antigravity discover the same focused WOW skills', () => {
