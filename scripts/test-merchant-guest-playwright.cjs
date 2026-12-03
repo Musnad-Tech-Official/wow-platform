@@ -178,8 +178,8 @@ test('MER-BOOTSTRAP: exported Merchant web renders guest gate or reports exact b
         })),
         pageErrors: pageErrors.slice(0, 4),
         consoleErrors: consoleErrors.slice(0, 4),
-        failedRequests,
-        httpErrors,
+        failedRequests: failedRequests.slice(0, 8),
+        httpErrors: httpErrors.slice(0, 8),
         waitError: safeDiagnostic(error.message),
       }));
     }
