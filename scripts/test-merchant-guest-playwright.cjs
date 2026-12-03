@@ -99,6 +99,33 @@ function safeDiagnostic(value) {
     .slice(0, 600);
 }
 
+// Keep diagnostics bounded even if the page's execution context is stalled.
+async function boundedPageState(page) {
+  let timer;
+  try {
+    return await Promise.race([
+      page.evaluate(() => ({
+        readyState: document.readyState,
+        rootElements: document.getElementById('root')?.childElementCount ?? null,
+        bodyTextLength: document.body?.innerText?.length ?? null,
+      })).catch(() => ({ readyState: '<script failed>', rootElements: null })),
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve({ readyState: '<diagnostic timeout>', rootElements: null }), 2_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Log local Metro endpoint paths, but no external paths, query strings, headers,
+// cookies, tokens, response bodies or account data.
+function diagnosticRequest(request, origin) {
+  const url = new URL(request.url());
+  const target = url.origin === origin ? url.hostname + url.pathname : url.hostname;
+  return safeDiagnostic(request.method() + ' ' + request.resourceType() + ' ' + target);
+}
+
 test('MER-BOOTSTRAP: exported Merchant web renders guest gate or reports exact browser failure', async () => {
   const context = await (await browser()).newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
@@ -106,36 +133,49 @@ test('MER-BOOTSTRAP: exported Merchant web renders guest gate or reports exact b
   const consoleErrors = [];
   const failedRequests = [];
   const httpErrors = [];
-  page.on('pageerror', error => pageErrors.push(safeDiagnostic(error.message)));
+  const pending = new Map();
+  let navigationStatus = null;
+  let stage = 'navigation';
+  const startedAt = Date.now();
+  const record = (list, value) => { if (list.length < 8) list.push(safeDiagnostic(value)); };
+  page.on('pageerror', error => record(pageErrors, error.message));
   page.on('console', message => {
-    if (message.type() === 'error') consoleErrors.push(safeDiagnostic(message.text()));
+    if (message.type() === 'error') record(consoleErrors, message.text());
   });
+  page.on('request', request => pending.set(request, {
+    label: diagnosticRequest(request, origin), startedAt: Date.now(),
+  }));
+  page.on('requestfinished', request => pending.delete(request));
   page.on('requestfailed', request => {
-    const url = new URL(request.url());
-    failedRequests.push(safeDiagnostic(
-      request.method() + ' ' + url.hostname + url.pathname + ' ' + (request.failure()?.errorText || 'failed')
-    ));
+    pending.delete(request);
+    record(failedRequests, diagnosticRequest(request, origin) + ' ' + (request.failure()?.errorText || 'failed'));
   });
   page.on('response', response => {
+    if (response.request().isNavigationRequest() && response.request().frame() === page.mainFrame()) {
+      navigationStatus = response.status();
+    }
     if (response.status() >= 400) {
-      const url = new URL(response.url());
-      httpErrors.push(safeDiagnostic(response.status() + ' ' + url.hostname + url.pathname));
+      record(httpErrors, response.status() + ' ' + diagnosticRequest(response.request(), origin));
     }
   });
   try {
-    await page.goto(origin + '/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    // Keep the same failure thresholds and authorization assertions. The
+    // original navigation timeout occurred outside the diagnostic catch.
     try {
+      await page.goto(origin + '/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      stage = 'guest-gate';
       await page.getByText('تسجيل الدخول مطلوب').first().waitFor({ timeout: bootstrapTimeoutMs });
     } catch (error) {
-      const text = await page.locator('body').innerText({ timeout: 2_000 }).catch(() => '<body unavailable>');
-      const state = await page.evaluate(() => ({
-        readyState: document.readyState,
-        rootElements: document.getElementById('root')?.childElementCount ?? null,
-      })).catch(() => ({ readyState: '<script failed>', rootElements: null }));
+      const state = await boundedPageState(page);
       throw new Error('Merchant guest bootstrap did not render. ' + JSON.stringify({
+        stage,
+        elapsedMs: Date.now() - startedAt,
         pathname: new URL(page.url()).pathname,
+        navigationStatus,
         ...state,
-        visibleText: safeDiagnostic(text),
+        pendingRequests: [...pending.values()].slice(0, 8).map(({label, startedAt}) => ({
+          label, elapsedMs: Date.now() - startedAt,
+        })),
         pageErrors: pageErrors.slice(0, 4),
         consoleErrors: consoleErrors.slice(0, 4),
         failedRequests: failedRequests.slice(0, 8),
