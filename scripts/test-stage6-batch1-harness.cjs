@@ -317,3 +317,45 @@ test('Protected configuration: valid synthetic JSON and safe failure labels', ()
   reject({GITHUB_RUN_ID:''}, 'GITHUB_RUN_ID: missing or invalid');
   reject({GITHUB_RUN_ATTEMPT:'PRIVATE_SENTINEL'}, 'GITHUB_RUN_ATTEMPT: missing or invalid');
 });
+
+
+const { merchantJourney } = require('./lib/stage6-merchant-journey.cjs');
+
+test('Merchant journey: exact checkpoints, authorized list and no private diagnostic values', async () => {
+  const phases = [], calls = [], events = {};
+  let failAt = null;
+  const privateName = 'PRIVATE_SENTINEL';
+  const locator = name => ({
+    first() { return this; },
+    async waitFor(opts) { calls.push([name,opts.state]); if (failAt === name) throw Error(privateName); },
+    async click() { calls.push([name,'click']); },
+    async isVisible() { return true; }
+  });
+  const page = {
+    on(name, callback) { events[name]=callback; },
+    getByText(name) { return locator(name); },
+    getByRole(role, {name}) { assert.equal(role,'button'); return locator(name); },
+    async goto() { return {status:()=>200}; }
+  };
+  const args = {
+    page, origin:'http://127.0.0.1:1',
+    fixtures:{bizA:'A',bizASecond:'A2',bizB:'B',openComplaintId:'C'},
+    names:{a:privateName,aSecond:'second',b:'other',offer:'offer'},
+    setPhase:phase=>phases.push(phase)
+  };
+  const logs=[];
+  const original=console.log;
+  console.log=(...values)=>logs.push(values.join(' '));
+  try {
+    await merchantJourney(args);
+    assert.equal(phases.length,11);
+    assert.equal(phases.at(-1),'Merchant SPA: other owner rejected');
+    assert.ok(calls.some(([name,state])=>name==='second'&&state==='visible'));
+    assert.ok(calls.some(([name,state])=>name==='other'&&state==='hidden'));
+    failAt='النشاط الحالي: '+privateName;
+    await assert.rejects(merchantJourney(args), {message:'Merchant SPA checkpoint failed'});
+    assert.equal(phases.at(-1),'Merchant SPA: business A selection');
+    assert.ok(logs.some(line=>line.includes('FAIL: Merchant SPA diagnostic')));
+    assert.ok(logs.every(line=>!line.includes(privateName)));
+  } finally { console.log=original; }
+});
