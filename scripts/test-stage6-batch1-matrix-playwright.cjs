@@ -32,7 +32,9 @@ const clerkDomain = Buffer.from(pk.slice(8), 'base64').toString('utf8').replace(
 if (!/^[a-z0-9-]+\.clerk\.accounts\.dev$/.test(clerkDomain)) {
   throw Error('Only Clerk Development domains are accepted.');
 }
-if (new URL(supabase).origin !== SUPABASE_ORIGIN) {
+let supabaseOrigin;
+try { supabaseOrigin = new URL(supabase).origin; } catch { throw Error('Invalid Development Supabase URL.'); }
+if (supabaseOrigin !== SUPABASE_ORIGIN) {
   throw Error('Only approved Development Supabase project is accepted.');
 }
 if (!otp || !/^\d{6}$/.test(otp)) {
@@ -207,11 +209,20 @@ async function endSession(page) {
   });
 }
 
-test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright matrix', { timeout: 900000 }, async () => {
+test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, async () => {
+  let phase = 'configuration';
+  try {
   const { roles, fixtures } = loadExtendedConfig();
+  const runId = process.env.GITHUB_RUN_ID;
+  const attempt = process.env.GITHUB_RUN_ATTEMPT;
+  if (!/^\d{1,24}$/.test(runId || '') || !/^\d{1,8}$/.test(attempt || '')) {
+    throw Error('GitHub run ID and attempt are required for cleanup reconciliation');
+  }
+  const probeNamespace = runId + ':' + attempt;
+  phase = 'local web servers';
   const authHtml =
     '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
-    `<script async crossorigin="anonymous" data-clerk-publishable-key="${pk}" src="https://${clerkDomain}/npm/@clerk/clerk-js@latest/dist/clerk.browser.js"></script>` +
+    `<script async crossorigin="anonymous" data-clerk-publishable-key="${pk}" src="https://${clerkDomain}/npm/@clerk/clerk-js@6.40.1/dist/clerk.browser.js"></script>` +
     '</body></html>';
 
   const merchantServer = createSpaServer(process.env.WOW_MERCHANT_WEB_EXPORT_DIR || '', authHtml);
@@ -232,6 +243,7 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
   const sessionList = [];
   try {
     for (const roleKey of REQUIRED_ROLES) {
+      phase = 'sign-in ' + roleKey;
       const { email, userId } = roles[roleKey];
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
       const targetOrigin = roleKey.startsWith('cust') ? origins.customer : roleKey.startsWith('adm') ? origins.admin : origins.merchant;
@@ -282,6 +294,7 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
       return { ok: res.ok, status: res.status, code: data?.code ?? null, data };
     };
 
+    phase = 'signed fixture preflight';
     // Validate actual signed scope and fixture identity before performing any writes.
     const ownerScope = await rpcResult('owner', 'wow_merchant_list_accessible_businesses', {});
     const otherScope = await rpcResult('nonowner', 'wow_merchant_list_accessible_businesses', {});
@@ -298,6 +311,7 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
     const published = await rpcResult('guest', 'wow_public_get_offer', { p_offer_id: fixtures.publishedOfferId });
     assert.ok(published.ok && published.data?.id === fixtures.publishedOfferId && published.data.title && published.data.business_id === fixtures.bizA, 'Published QA offer not visible in public discovery');
 
+    phase = 'Storage';
     // 1. Positive + negative + expiry Storage verification across all 4 writable buckets + reserved bucket.
     const actorIds = Object.fromEntries(REQUIRED_ROLES.map((k) => [k, roles[k].userId]));
     const storageRes = await verifyExtendedWritableStorage({
@@ -306,16 +320,19 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
       draftVersionId: fixtures.draftOfferVersionId,
       openComplaintId: fixtures.openComplaintId,
       actors: actorIds,
+      probeNamespace,
       request: requestStorage,
       download: (url) => fetch(url, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(18000) }),
     });
     console.log(`PASS: Batch 1 Storage 4-writable-buckets + reserved checks=${storageRes.totalChecks}`);
 
+    phase = 'RPC matrix';
     // 2. Full 12-role RPC authorization, conflict-of-interest, pause, and privacy matrix.
     const matrixRes = await verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult });
     console.log(`PASS: Batch 1 RPC role/workflow groups=${matrixRes.passed.join(',')}`);
 
     // 3. Real Playwright SPA journeys: Customer (W00-W02), Merchant multi-business & complaint switch (W03-W09), Admin (W06-W07).
+    phase = 'Customer SPA';
     const custUi = await sessions.custA.context.newPage();
     try {
       await custUi.goto(`${origins.customer}/offer/${fixtures.publishedOfferId}`, { waitUntil: 'domcontentloaded' });
@@ -324,6 +341,7 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
       await custUi.close();
     }
 
+    phase = 'Merchant SPA';
     const ownerUi = await sessions.owner.context.newPage();
     try {
       await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizA}`, { waitUntil: 'domcontentloaded' });
@@ -343,6 +361,7 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
       await ownerUi.close();
     }
 
+    phase = 'Admin SPA';
     const adminUi = await sessions.admReviewer.context.newPage();
     try {
       await adminUi.setViewportSize({ width: 1440, height: 900 });
@@ -366,6 +385,14 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
       new Promise((resolve, reject) => adminServer.close((error) => error ? reject(error) : resolve())),
     ]);
     if (serverResults.some(result => result.status === 'rejected')) cleanupFailed = true;
-    if (cleanupFailed) throw Error('Batch 1 QA session cleanup failed; revoke active sessions before retry.');
+    if (cleanupFailed) {
+      phase = 'session cleanup';
+      throw Error('Batch 1 QA session cleanup failed; revoke active sessions before retry.');
+    }
+  }
+  } catch {
+    // Keep role/phase diagnostics only. Assertion actual/expected, browser traces,
+    // HTTP bodies and provider errors may contain private IDs, URLs or tokens.
+    throw Error('Signed Development check failed: ' + phase);
   }
 });

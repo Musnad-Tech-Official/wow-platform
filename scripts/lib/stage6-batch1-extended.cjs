@@ -4,7 +4,7 @@
 //    Storage buckets (plus wow-payment-proofs reservation enforcement) with zero DELETE.
 // 2. Full 12-role W00-W09 workflow, conflict-of-interest, pause, and privacy matrix over real HTTP RPCs.
 const assert = require('node:assert/strict');
-const { randomBytes } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const { resolveStorageSignedUrl } = require('./resolve-storage-signed-url.cjs');
 const {
   storageError,
@@ -38,6 +38,24 @@ function assertDevIds({ project, businessId, offerVersionId, complaintId, actorI
   for (const [role, id] of Object.entries(actorIds || {})) {
     if (id !== undefined) assert.match(String(id), CLERK_ID_RE, 'Invalid Clerk subject ID for ' + role);
   }
+}
+
+// Public run identifier only; do not derive probe filenames from private fixture data.
+function createProbeKeyFactory(runNamespace) {
+  if (runNamespace !== undefined && !/^\d{1,24}:\d{1,8}$/.test(runNamespace)) {
+    throw Error('Invalid QA run namespace');
+  }
+  const prefix = runNamespace === undefined
+    ? randomBytes(12).toString('hex')
+    : createHash('sha256').update('wow-qa-probe-v1:' + runNamespace).digest('hex').slice(0, 24);
+  let serial = 0;
+  return (key) => {
+    if (!/[0-9a-f]{48}(?=\.[a-z]+$)/.test(key)) throw Error('Invalid QA probe key');
+    // Stable per attempt, unique for every planned probe; prefix permits exact
+    // metadata reconciliation even if the HTTP request times out or CI is cancelled.
+    serial += 1;
+    return key.replace(/[0-9a-f]{48}(?=\.[a-z]+$)/, prefix + serial.toString(16).padStart(24, '0'));
+  };
 }
 
 async function assertUploadDenied(response, label, guest = false) {
@@ -89,6 +107,7 @@ async function verifyExtendedWritableStorage({
   actors, // { owner, empAssigned, empUnassigned, empRevoked, custA, custB, nonowner, admReviewer, admConflict, admViewer }
   request,
   download,
+  probeNamespace,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 }) {
   assertDevIds({
@@ -164,6 +183,7 @@ async function verifyExtendedWritableStorage({
 
   const createdKeys = [];
   const checks = [];
+  const nextProbeKey = createProbeKeyFactory(probeNamespace);
 
   for (const obj of objects) {
     const exact = async (response, label) => {
@@ -252,11 +272,11 @@ async function verifyExtendedWritableStorage({
     for (const deniedUploader of obj.deniedUploaders) {
       if (deniedUploader !== 'guest' && !actors[deniedUploader]) continue;
       const isGuest = deniedUploader === 'guest';
+      const probeKey = nextProbeKey(obj.key);
       checks.push([
         `${obj.name} ${deniedUploader} upload denied`,
         async () => {
           // Never probe a retained positive object: a duplicate conflict is not authorization evidence.
-          const probeKey = obj.key.replace(/[0-9a-f]{48}(?=\.[a-z]+$)/, randomBytes(24).toString('hex'));
           await assertUploadDenied(
             await request(deniedUploader, `${base}${obj.bucket}/${probeKey}`, {
               method: 'POST',
@@ -292,7 +312,7 @@ async function verifyExtendedWritableStorage({
   for (const actor of ['owner', 'admReviewer', 'custA', 'guest']) {
     if (actor !== 'guest' && !actors[actor]) continue;
     const isGuest = actor === 'guest';
-    const pk = `payment-proofs/${businessId}/${actors.owner}/${randomBytes(24).toString('hex')}.pdf`;
+    const pk = nextProbeKey(`payment-proofs/${businessId}/${actors.owner}/${'00'.repeat(24)}.pdf`);
     checks.push([
       `wow-payment-proofs ${actor} upload denied`,
       async () =>
@@ -502,6 +522,7 @@ module.exports = {
   PNG,
   PDF,
   ensureRetainedObject,
+  createProbeKeyFactory,
   assertUploadDenied,
   verifyExtendedWritableStorage,
   verifyExtendedRoleAndWorkflowMatrix,
