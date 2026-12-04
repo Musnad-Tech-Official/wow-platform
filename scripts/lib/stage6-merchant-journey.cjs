@@ -98,7 +98,10 @@ async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
   });
   await independently(async () => {
     await step('second business navigation', () => navigate('/?businessId=' + fixtures.bizASecond));
-    await step('second business selection', () => visible(selected(names.aSecond)));
+    await step('second business selection', async () => {
+      await visible(selected(names.aSecond));
+      checkPath('/?businessId=' + fixtures.bizASecond);
+    });
     await step('other owner navigation', () => navigate('/?businessId=' + fixtures.bizB));
     await step('other owner dashboard', () => visible(text('لوحة التاجر')));
     // Absence alone could pass while the authorized business list is loading.
@@ -115,6 +118,7 @@ async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
       await page.getByRole('button', { name: 'إغلاق', exact: true }).first().click();
       await visible(placeholder);
       await selected(names.b).waitFor({ state: 'hidden', timeout: 30000 });
+      checkPath('/?businessId=' + fixtures.bizB);
     });
   });
   if (failures.length) {
