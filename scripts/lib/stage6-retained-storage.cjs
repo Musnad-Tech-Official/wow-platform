@@ -168,4 +168,12 @@ async function verifyAllBucketsBoundary({project,business,owner,nonowner,candida
  await runStorageChecks(checks);
  return {bucketsChecked:targets.map(t=>t.bucket),denialChecks:checks.length};
 }
-module.exports={retainedKey,verifyRetainedStorage,verifyAllBucketsBoundary};
+module.exports={
+ retainedKey,
+ verifyRetainedStorage,
+ verifyAllBucketsBoundary,
+ storageError,
+ assertStorageDenied,
+ assertHiddenStorageList,
+ runStorageChecks,
+};

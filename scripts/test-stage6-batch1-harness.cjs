@@ -1,0 +1,258 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const {
+  PNG,
+  PDF,
+  assertUploadDenied,
+  verifyExtendedWritableStorage,
+  verifyExtendedRoleAndWorkflowMatrix,
+} = require('./lib/stage6-batch1-extended.cjs');
+
+const { registerQASession, cleanupQASessions } = require('./lib/stage6-qa-session-lifecycle.cjs');
+
+const runnerPath = path.resolve(__dirname, 'test-stage6-batch1-matrix-playwright.cjs');
+
+test('Stage 6 Batch 1 extended Playwright runner parses cleanly without hardcoded test credentials', () => {
+  const check = spawnSync(process.execPath, ['--check', runnerPath], { encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stderr);
+  const src = fs.readFileSync(runnerPath, 'utf8');
+  assert.match(src, /getToken\(\{ skipCache: true \}\)/);
+  assert.match(src, /verifyExtendedWritableStorage/);
+  assert.match(src, /verifyExtendedRoleAndWorkflowMatrix/);
+  assert.match(src, /await registerQASession\(\{ sessionList, context,/);
+  assert.match(src, /await cleanupQASessions\(sessionList, \(page\) => endSession\(page\)\)/);
+  assert.match(src, /if \(cleanupFailed\) throw Error\(/);
+  assert.doesNotMatch(src, /\+clerk_test@|code:\s*['"]\d{6}['"]/i);
+});
+
+test('Extended 4 writable buckets + reserved bucket handle upload, signed read, expiry and cross-role privacy isolation', async () => {
+  const project = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
+  const businessId = '6b092933-1b0e-4db8-91ec-e14733353736';
+  const draftVersionId = '11111111-1111-4111-8111-111111111111';
+  const openComplaintId = '22222222-2222-4222-8222-222222222222';
+  const actors = {
+    owner: 'user_OwnerA1',
+    empAssigned: 'user_EmpAss1',
+    empUnassigned: 'user_EmpUn1',
+    empRevoked: 'user_EmpRev1',
+    custA: 'user_CustA1',
+    custB: 'user_CustB1',
+    nonowner: 'user_OwnerB1',
+    admReviewer: 'user_AdmRev1',
+    admConflict: 'user_AdmConf1',
+    admViewer: 'user_AdmView1',
+  };
+
+  const store = new Map();
+  const signed = new Map();
+  let serial = 0;
+  let expired = false;
+  const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
+
+  const canRead = (actor, bucket, key) => {
+    if (bucket === 'wow-business-media') return actor === 'owner' || actor === 'admReviewer';
+    if (bucket === 'wow-offer-media') return ['empAssigned', 'owner', 'admReviewer'].includes(actor);
+    if (bucket === 'wow-verification-evidence') return actor === 'empAssigned';
+    if (bucket === 'wow-complaint-evidence') {
+      if (key.includes(actors.custA)) return actor === 'custA' || actor === 'admReviewer';
+      return actor === 'owner' || actor === 'admReviewer';
+    }
+    return false;
+  };
+  const canUpload = (actor, bucket, key) => {
+    if (bucket === 'wow-business-media') return actor === 'owner';
+    if (bucket === 'wow-offer-media') return actor === 'empAssigned';
+    if (bucket === 'wow-verification-evidence') return actor === 'empAssigned';
+    if (bucket === 'wow-complaint-evidence') {
+      return key.includes(actors.custA) ? actor === 'custA' : actor === 'owner';
+    }
+    return false;
+  };
+
+  const request = async (actor, pathname, opts) => {
+    if (actor === 'guest' && pathname.includes('/public/')) {
+      return json({ statusCode: '404', error: 'Bucket not found', code: 'NoSuchBucket', message: 'Bucket not found' }, 400);
+    }
+    if (pathname.includes('/list/')) return json([]);
+    const rest = pathname.replace('/storage/v1/object/', '');
+    const parts = rest.split('/');
+    const mode = ['authenticated', 'sign'].includes(parts[0]) ? parts.shift() : 'object';
+    const bucket = parts.shift();
+    const key = parts.join('/');
+
+    if (mode === 'sign') {
+      if (!canRead(actor, bucket, key)) return json({ code: 'AccessDenied' }, 403);
+      const token = 'tok-' + (++serial);
+      signed.set(token, { bucket, key, expiresIn: opts.json.expiresIn });
+      return json({ signedURL: `/object/sign/${bucket}/${key}?token=${token}` });
+    }
+    if (opts.bytes) {
+      if (!canUpload(actor, bucket, key)) return json({ code: 'Unauthorized' }, 403);
+      if (store.has(`${bucket}:${key}`)) return json({ code: 'KeyAlreadyExists' }, 409);
+      store.set(`${bucket}:${key}`, Buffer.from(opts.bytes));
+      return json({});
+    }
+    if (!canRead(actor, bucket, key)) return json({ code: 'AccessDenied' }, 403);
+    const bytes = store.get(`${bucket}:${key}`);
+    return bytes ? new Response(bytes, { status: 200 }) : json({ code: 'NoSuchKey' }, 404);
+  };
+
+  const download = async (url) => {
+    const info = signed.get(url.searchParams.get('token'));
+    if (info.expiresIn === 5 && expired) return json({ code: 'InvalidJWT', message: 'jwt expired' }, 400);
+    return new Response(store.get(`${info.bucket}:${info.key}`), { status: 200 });
+  };
+
+  const result = await verifyExtendedWritableStorage({
+    project,
+    businessId,
+    draftVersionId,
+    openComplaintId,
+    actors,
+    request,
+    download,
+    sleep: async () => {
+      expired = true;
+    },
+  });
+
+  assert.equal(result.createdKeys.length, 5);
+  assert.ok(result.createdKeys.every((entry) => entry.created === true));
+  assert.ok(store.get(`wow-business-media:${businessId}/${actors.owner}/${'7c'.repeat(24)}.png`).equals(PNG));
+  assert.ok(store.get(`wow-complaint-evidence:complaints/${actors.custA}/${openComplaintId}/${'7c'.repeat(24)}.pdf`).equals(PDF));
+
+  // Verify customer-evidence leak to owner is caught loudly.
+  await assert.rejects(
+    verifyExtendedWritableStorage({
+      project,
+      businessId,
+      draftVersionId,
+      openComplaintId,
+      actors,
+      request: async (actor, pathname, opts) => {
+        if (actor === 'owner' && pathname.includes(actors.custA) && pathname.includes('/authenticated/')) {
+          return new Response(PDF, { status: 200 });
+        }
+        return request(actor, pathname, opts);
+      },
+      download,
+      sleep: async () => {},
+    }),
+    /complaint-customer-evidence owner read denied/
+  );
+});
+
+test('Extended 12-role RPC and workflow matrix enforces conflict, viewer, branch, privacy and suspended boundaries', async () => {
+  const fixtures = {
+    bizA: '6b092933-1b0e-4db8-91ec-e14733353736',
+    bizB: 'ea9a5297-c677-4e61-84c9-94414fe8ec74',
+    brA1: '613182f7-d3d3-48af-828d-090fbb223d95',
+    brA2: '713182f7-d3d3-48af-828d-090fbb223d95',
+    publishedOfferId: '33333333-3333-4333-8333-333333333333',
+    pendingOfferVersionId: '44444444-4444-4444-8444-444444444444',
+    pendingVerificationId: '55555555-5555-4555-8555-555555555555',
+    openComplaintId: '66666666-6666-4666-8666-666666666666',
+    pendingPaymentId: '77777777-7777-4777-8777-777777777777',
+    confidentialMarker: 'SECRET_CUST_MARKER_42',
+  };
+
+  const rpcResult = async (actor, fn, args) => {
+    if (actor === 'userSuspended') return { ok: false, status: 403, code: '42501', data: {} };
+    if (actor === 'admConflict' && fn.startsWith('wow_admin_')) return { ok: false, status: 403, code: '42501', data: {} };
+    if (actor === 'admConflict' && fn === 'wow_get_business_representative_draft') return { ok: false, status: 403, code: '42501', data: {} };
+    if (actor === 'admViewer' && fn === 'wow_admin_get_effective_role') return { ok: true, status: 200, code: null, data: 'viewer' };
+    if (actor === 'admViewer' && /decide|update/.test(fn)) return { ok: false, status: 403, code: '42501', data: {} };
+    if (['empRevoked', 'empZero'].includes(actor) && fn === 'wow_create_offer') return { ok: false, status: 403, code: '42501', data: {} };
+    if (actor === 'empUnassigned' && fn === 'wow_create_offer') return { ok: true, status: 200, code: null, data: '88888888-8888-4888-8888-888888888888' };
+    if (actor === 'empUnassigned' && fn === 'wow_save_offer_draft') return { ok: false, status: 403, code: '42501', data: {} };
+    if (actor === 'empAssigned' && /pause/.test(fn)) return { ok: false, status: 403, code: '42501', data: {} };
+    if (actor === 'custA' && fn === 'wow_get_my_complaints') return { ok: true, status: 200, code: null, data: [{ id: fixtures.openComplaintId }] };
+    if (actor === 'custB' && fn === 'wow_get_my_complaints') return { ok: true, status: 200, code: null, data: [] };
+    if (actor === 'owner' && fn === 'wow_merchant_get_complaint') {
+      return { ok: true, status: 200, code: null, data: { id: fixtures.openComplaintId, description: 'Generic merchant safe summary', updates: [] } };
+    }
+    if ((actor === 'nonowner' && args.p_business_id === fixtures.bizA) || (actor === 'owner' && args.p_business_id === fixtures.bizB)) {
+      return { ok: false, status: 403, code: '42501', data: {} };
+    }
+    throw Error(`Unexpected simulated call: ${actor} ${fn}`);
+  };
+
+  const out = await verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult });
+  assert.equal(out.passed.length, 6);
+});
+
+
+test('Fresh-key upload checks reject duplicate, missing, malformed and generic unauthorized evidence', async () => {
+  const response = (body, status) => new Response(JSON.stringify(body), { status });
+  await assertUploadDenied(response({ code: 'AccessDenied' }, 400), 'permission');
+  await assert.rejects(assertUploadDenied(response({ code: 'KeyAlreadyExists' }, 409), 'duplicate'), /permission denial/);
+  await assert.rejects(assertUploadDenied(response({ code: 'NoSuchKey' }, 404), 'missing'), /permission denial/);
+  await assert.rejects(assertUploadDenied(response({ code: 'InvalidJWT' }, 401), 'invalid signed actor'), /permission denial/);
+  await assert.rejects(assertUploadDenied(response({ code: 'InvalidMimeType' }, 400), 'mime'), /permission denial/);
+});
+
+
+// These mocks exercise the same helpers used by the live runner. No login,
+// network request, provider token, or real account is used in public CI.
+const lifecycleCases = [
+  { name: 'normal login', expected: ['signout:A', 'close:A'] },
+  { name: 'login fails after session creation', loginFail: true, expected: ['signout:A', 'close:A'] },
+  { name: 'wrong JWT subject', mismatch: true, expected: ['signout:A', 'close:A'] },
+  { name: 'page creation fails', pageFail: true, expected: ['close:A'] },
+  { name: 'sign-out fails but subsequent session closes', signoutFail: true, two: true, cleanupFailed: true,
+    expected: ['signout:A', 'close:A', 'signout:B', 'close:B'] },
+  { name: 'context close fails but subsequent session closes', closeFail: true, two: true, cleanupFailed: true,
+    expected: ['signout:A', 'close:A', 'signout:B', 'close:B'] },
+];
+
+for (const scenario of lifecycleCases) {
+  test('QA lifecycle: ' + scenario.name, async () => {
+    const sessionList = [];
+    const events = [];
+    const signedIn = new Set();
+    const makeContext = (id) => ({
+      newPage: async () => {
+        assert.ok(sessionList.some(s => s.roleKey === id), 'context must be tracked before newPage');
+        if (id === 'A' && scenario.pageFail) throw Error('page failure');
+        return { id };
+      },
+      close: async () => {
+        events.push('close:' + id);
+        if (id === 'A' && scenario.closeFail) throw Error('context close failure');
+      },
+    });
+    const register = (id) => registerQASession({
+      sessionList, context: makeContext(id), roleKey: id, userId: id, origin: 'local-test',
+      email: 'synthetic-' + id,
+      login: async (page, origin, email) => {
+        assert.equal(page.id, id);
+        assert.equal(origin, 'local-test');
+        assert.equal(email, 'synthetic-' + id);
+        assert.equal(sessionList.find(s => s.roleKey === id).authPage, page);
+        signedIn.add(id);
+        if (id === 'A' && scenario.loginFail) throw Error('login failure');
+        return id === 'A' && scenario.mismatch ? 'wrong' : id;
+      },
+      subjectOf: token => token,
+    });
+    if (scenario.loginFail || scenario.mismatch || scenario.pageFail) {
+      await assert.rejects(register('A'), /login failure|Subject mismatch|page failure/);
+      assert.equal(sessionList.length, 1);
+    } else {
+      assert.equal(await register('A'), sessionList[0]);
+    }
+    if (scenario.two) await register('B');
+    const cleanupFailed = await cleanupQASessions(sessionList, async page => {
+      events.push('signout:' + page.id);
+      if (page.id === 'A' && scenario.signoutFail) throw Error('sign-out failure');
+      signedIn.delete(page.id);
+    });
+    assert.deepEqual(events, scenario.expected);
+    assert.equal(cleanupFailed, Boolean(scenario.cleanupFailed));
+    assert.deepEqual([...signedIn], scenario.signoutFail ? ['A'] : []);
+  });
+}
