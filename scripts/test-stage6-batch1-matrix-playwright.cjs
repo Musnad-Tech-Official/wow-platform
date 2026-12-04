@@ -17,8 +17,7 @@ const {
 const { registerQASession, cleanupQASessions } = require('./lib/stage6-qa-session-lifecycle.cjs');
 
 const SUPABASE_ORIGIN = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CLERK_ID_RE = /^user_[A-Za-z0-9]+$/;
+const { REQUIRED_ROLES, loadExtendedConfig } = require('./lib/stage6-extended-config.cjs');
 
 const pk = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const supabase = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -41,60 +40,6 @@ if (!otp || !/^\d{6}$/.test(otp)) {
   throw Error('Valid protected test OTP environment variable is required.');
 }
 
-const REQUIRED_ROLES = [
-  'owner',
-  'nonowner',
-  'empAssigned',
-  'empUnassigned',
-  'empZero',
-  'empRevoked',
-  'custA',
-  'custB',
-  'admViewer',
-  'admReviewer',
-  'admConflict',
-  'userSuspended',
-];
-
-function loadExtendedConfig() {
-  const raw = process.env.WOW_EXTENDED_ROLES_JSON;
-  if (!raw) throw Error('Missing WOW_EXTENDED_ROLES_JSON protected configuration.');
-  const roles = JSON.parse(raw);
-  const seenEmails = new Set();
-  const seenIds = new Set();
-  for (const key of REQUIRED_ROLES) {
-    const entry = roles[key];
-    assert.ok(entry?.email && entry?.userId, `Missing isolated identity for role ${key}`);
-    assert.match(entry.userId, CLERK_ID_RE, `Invalid Clerk subject for role ${key}`);
-    assert.equal(seenEmails.has(entry.email), false, `Duplicate email for role ${key}`);
-    assert.equal(seenIds.has(entry.userId), false, `Duplicate subject for role ${key}`);
-    seenEmails.add(entry.email);
-    seenIds.add(entry.userId);
-  }
-  const fixturesRaw = process.env.WOW_EXTENDED_FIXTURES_JSON;
-  if (!fixturesRaw) throw Error('Missing WOW_EXTENDED_FIXTURES_JSON fixture descriptors.');
-  const fixtures = JSON.parse(fixturesRaw);
-  for (const field of [
-    'bizA',
-    'bizB',
-    'bizASecond',
-    'brA1',
-    'brA2',
-    'pendingPaymentId',
-    'draftOfferVersionId',
-    'publishedOfferId',
-    'pendingOfferVersionId',
-    'pendingVerificationId',
-    'openComplaintId',
-  ]) {
-    assert.match(String(fixtures[field] || ''), UUID_RE, `Invalid or missing fixture UUID: ${field}`);
-  }
-  assert.equal(fixtures.bizA, '6b092933-1b0e-4db8-91ec-e14733353736', 'Only approved retained QA business');
-  assert.equal(new Set([fixtures.bizA, fixtures.bizB, fixtures.bizASecond]).size, 3, 'Three distinct QA business fixtures required');
-  assert.notEqual(fixtures.brA1, fixtures.brA2, 'Branch fixtures must be distinct');
-  assert.ok(typeof fixtures.confidentialMarker === 'string' && fixtures.confidentialMarker.length >= 12, 'Distinct synthetic confidential marker required');
-  return { roles, fixtures };
-}
 
 const mime = {
   '.html': 'text/html',
@@ -212,13 +157,15 @@ async function endSession(page) {
 test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, async () => {
   let phase = 'configuration';
   try {
-  const { roles, fixtures } = loadExtendedConfig();
-  const runId = process.env.GITHUB_RUN_ID;
-  const attempt = process.env.GITHUB_RUN_ATTEMPT;
-  if (!/^\d{1,24}$/.test(runId || '') || !/^\d{1,8}$/.test(attempt || '')) {
-    throw Error('GitHub run ID and attempt are required for cleanup reconciliation');
+  let config;
+  try { config = loadExtendedConfig(process.env); }
+  catch (error) {
+    // The dedicated validator only emits source-defined diagnostic labels.
+    console.log('FAIL: protected configuration: ' + error.message);
+    throw Error('Protected configuration rejected');
   }
-  const probeNamespace = runId + ':' + attempt;
+  const { roles, fixtures, probeNamespace } = config;
+  console.log('PASS: protected configuration shape');
   phase = 'local web servers';
   const authHtml =
     '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
