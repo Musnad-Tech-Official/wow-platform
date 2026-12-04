@@ -14,6 +14,7 @@ const {
   verifyExtendedWritableStorage,
   verifyExtendedRoleAndWorkflowMatrix,
 } = require('./lib/stage6-batch1-extended.cjs');
+const { registerQASession, cleanupQASessions } = require('./lib/stage6-qa-session-lifecycle.cjs');
 
 const SUPABASE_ORIGIN = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -233,10 +234,9 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
     for (const roleKey of REQUIRED_ROLES) {
       const { email, userId } = roles[roleKey];
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-      const authPage = await context.newPage();
       const targetOrigin = roleKey.startsWith('cust') ? origins.customer : roleKey.startsWith('adm') ? origins.admin : origins.merchant;
-      const initialToken = await login(authPage, targetOrigin, email);
-      assert.equal(sub(initialToken), userId, `Subject mismatch for ${roleKey}`);
+      const session = await registerQASession({ sessionList, context, roleKey, userId, origin: targetOrigin, email, login, subjectOf: sub });
+      const { authPage } = session;
       const tokenProvider = async () => {
         const fresh = await authPage.evaluate(async () => {
           const clerk = window.Clerk;
@@ -246,8 +246,8 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
         if (!fresh || sub(fresh) !== userId) throw Error(`Fresh token subject mismatch for ${roleKey}`);
         return fresh;
       };
-      sessions[roleKey] = { roleKey, userId, context, authPage, tokenProvider, origin: targetOrigin };
-      sessionList.push(sessions[roleKey]);
+      session.tokenProvider = tokenProvider;
+      sessions[roleKey] = session;
     }
 
     const requestStorage = async (actor, pathname, options) => {
@@ -353,22 +353,19 @@ test('Stage 6 Batch 1 extended 12-role, 4-bucket Storage, and W00-W09 Playwright
     }
     console.log('PASS: Batch 1 authenticated Customer, Merchant multi-business, and Admin SPA checks.');
   } finally {
-    let cleanupFailed = false;
-    for (const s of sessionList) {
-      try {
-        await endSession(s.authPage);
-      } catch {
-        cleanupFailed = true;
-      } finally {
-        await s.context.close();
-      }
+    let cleanupFailed = await cleanupQASessions(sessionList, (page) => endSession(page));
+    // Complete remaining teardown even if closing the browser itself fails.
+    try {
+      await browser.close();
+    } catch {
+      cleanupFailed = true;
     }
-    await browser.close();
-    await Promise.all([
-      new Promise((r) => merchantServer.close(r)),
-      new Promise((r) => customerServer.close(r)),
-      new Promise((r) => adminServer.close(r)),
+    const serverResults = await Promise.allSettled([
+      new Promise((resolve, reject) => merchantServer.close((error) => error ? reject(error) : resolve())),
+      new Promise((resolve, reject) => customerServer.close((error) => error ? reject(error) : resolve())),
+      new Promise((resolve, reject) => adminServer.close((error) => error ? reject(error) : resolve())),
     ]);
+    if (serverResults.some(result => result.status === 'rejected')) cleanupFailed = true;
     if (cleanupFailed) throw Error('Batch 1 QA session cleanup failed; revoke active sessions before retry.');
   }
 });
