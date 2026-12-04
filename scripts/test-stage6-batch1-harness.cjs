@@ -4,10 +4,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const {
   PNG,
   PDF,
   assertUploadDenied,
+  createProbeKeyFactory,
   verifyExtendedWritableStorage,
   verifyExtendedRoleAndWorkflowMatrix,
 } = require('./lib/stage6-batch1-extended.cjs');
@@ -25,7 +27,13 @@ test('Stage 6 Batch 1 extended Playwright runner parses cleanly without hardcode
   assert.match(src, /verifyExtendedRoleAndWorkflowMatrix/);
   assert.match(src, /await registerQASession\(\{ sessionList, context,/);
   assert.match(src, /await cleanupQASessions\(sessionList, \(page\) => endSession\(page\)\)/);
-  assert.match(src, /if \(cleanupFailed\) throw Error\(/);
+  assert.match(src, /if \(cleanupFailed\) \{/);
+  assert.match(src, /phase = 'session cleanup'/);
+  assert.match(src, /throw Error\('Signed Development check failed: ' \+ phase\)/);
+  assert.match(src, /@clerk\/clerk-js@6\.40\.1\/dist\/clerk\.browser\.js/);
+  assert.doesNotMatch(src, /@clerk\/clerk-js@latest/);
+  assert.match(src, /probeNamespace,/);
+  assert.match(src, /process\.env\.GITHUB_RUN_ATTEMPT/);
   assert.doesNotMatch(src, /\+clerk_test@|code:\s*['"]\d{6}['"]/i);
 });
 
@@ -49,6 +57,8 @@ test('Extended 4 writable buckets + reserved bucket handle upload, signed read, 
 
   const store = new Map();
   const signed = new Map();
+  const attemptedDenials = [];
+  const probeNamespace = '12345:2';
   let serial = 0;
   let expired = false;
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
@@ -91,7 +101,10 @@ test('Extended 4 writable buckets + reserved bucket handle upload, signed read, 
       return json({ signedURL: `/object/sign/${bucket}/${key}?token=${token}` });
     }
     if (opts.bytes) {
-      if (!canUpload(actor, bucket, key)) return json({ code: 'Unauthorized' }, 403);
+      if (!canUpload(actor, bucket, key)) {
+        attemptedDenials.push(key);
+        return json({ code: 'Unauthorized' }, 403);
+      }
       if (store.has(`${bucket}:${key}`)) return json({ code: 'KeyAlreadyExists' }, 409);
       store.set(`${bucket}:${key}`, Buffer.from(opts.bytes));
       return json({});
@@ -113,6 +126,7 @@ test('Extended 4 writable buckets + reserved bucket handle upload, signed read, 
     draftVersionId,
     openComplaintId,
     actors,
+    probeNamespace,
     request,
     download,
     sleep: async () => {
@@ -120,6 +134,10 @@ test('Extended 4 writable buckets + reserved bucket handle upload, signed read, 
     },
   });
 
+  const expectedPrefix = createHash('sha256').update('wow-qa-probe-v1:' + probeNamespace).digest('hex').slice(0, 24);
+  assert.ok(attemptedDenials.length > 0);
+  assert.equal(new Set(attemptedDenials).size, attemptedDenials.length);
+  assert.ok(attemptedDenials.every(key => key.split('/').pop().startsWith(expectedPrefix)));
   assert.equal(result.createdKeys.length, 5);
   assert.ok(result.createdKeys.every((entry) => entry.created === true));
   assert.ok(store.get(`wow-business-media:${businessId}/${actors.owner}/${'7c'.repeat(24)}.png`).equals(PNG));
@@ -256,3 +274,20 @@ for (const scenario of lifecycleCases) {
     assert.deepEqual([...signedIn], scenario.signoutFail ? ['A'] : []);
   });
 }
+
+
+test('QA negative probe keys are reconstructable and distinct by CI attempt', () => {
+  const input = 'synthetic/' + '7c'.repeat(24) + '.pdf';
+  const first = createProbeKeyFactory('12345:1');
+  const replay = createProbeKeyFactory('12345:1');
+  const secondAttempt = createProbeKeyFactory('12345:2');
+  const a = first(input);
+  const b = first(input);
+  assert.equal(a, replay(input));
+  assert.equal(b, replay(input));
+  assert.notEqual(a, b);
+  assert.notEqual(a, secondAttempt(input));
+  assert.match(a, /^synthetic\/[0-9a-f]{48}\.pdf$/);
+  assert.throws(() => createProbeKeyFactory('private value'), /Invalid QA run namespace/);
+  assert.throws(() => first('synthetic/invalid.pdf'), /Invalid QA probe key/);
+});
