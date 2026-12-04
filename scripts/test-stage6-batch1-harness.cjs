@@ -12,6 +12,8 @@ const {
   verifyExtendedRoleAndWorkflowMatrix,
 } = require('./lib/stage6-batch1-extended.cjs');
 
+const { registerQASession, cleanupQASessions } = require('./lib/stage6-qa-session-lifecycle.cjs');
+
 const runnerPath = path.resolve(__dirname, 'test-stage6-batch1-matrix-playwright.cjs');
 
 test('Stage 6 Batch 1 extended Playwright runner parses cleanly without hardcoded test credentials', () => {
@@ -21,7 +23,9 @@ test('Stage 6 Batch 1 extended Playwright runner parses cleanly without hardcode
   assert.match(src, /getToken\(\{ skipCache: true \}\)/);
   assert.match(src, /verifyExtendedWritableStorage/);
   assert.match(src, /verifyExtendedRoleAndWorkflowMatrix/);
-  assert.match(src, /endSession\(s\.authPage\)/);
+  assert.match(src, /await registerQASession\(\{ sessionList, context,/);
+  assert.match(src, /await cleanupQASessions\(sessionList, \(page\) => endSession\(page\)\)/);
+  assert.match(src, /if \(cleanupFailed\) throw Error\(/);
   assert.doesNotMatch(src, /\+clerk_test@|code:\s*['"]\d{6}['"]/i);
 });
 
@@ -190,3 +194,65 @@ test('Fresh-key upload checks reject duplicate, missing, malformed and generic u
   await assert.rejects(assertUploadDenied(response({ code: 'InvalidJWT' }, 401), 'invalid signed actor'), /permission denial/);
   await assert.rejects(assertUploadDenied(response({ code: 'InvalidMimeType' }, 400), 'mime'), /permission denial/);
 });
+
+
+// These mocks exercise the same helpers used by the live runner. No login,
+// network request, provider token, or real account is used in public CI.
+const lifecycleCases = [
+  { name: 'normal login', expected: ['signout:A', 'close:A'] },
+  { name: 'login fails after session creation', loginFail: true, expected: ['signout:A', 'close:A'] },
+  { name: 'wrong JWT subject', mismatch: true, expected: ['signout:A', 'close:A'] },
+  { name: 'page creation fails', pageFail: true, expected: ['close:A'] },
+  { name: 'sign-out fails but subsequent session closes', signoutFail: true, two: true, cleanupFailed: true,
+    expected: ['signout:A', 'close:A', 'signout:B', 'close:B'] },
+  { name: 'context close fails but subsequent session closes', closeFail: true, two: true, cleanupFailed: true,
+    expected: ['signout:A', 'close:A', 'signout:B', 'close:B'] },
+];
+
+for (const scenario of lifecycleCases) {
+  test('QA lifecycle: ' + scenario.name, async () => {
+    const sessionList = [];
+    const events = [];
+    const signedIn = new Set();
+    const makeContext = (id) => ({
+      newPage: async () => {
+        assert.ok(sessionList.some(s => s.roleKey === id), 'context must be tracked before newPage');
+        if (id === 'A' && scenario.pageFail) throw Error('page failure');
+        return { id };
+      },
+      close: async () => {
+        events.push('close:' + id);
+        if (id === 'A' && scenario.closeFail) throw Error('context close failure');
+      },
+    });
+    const register = (id) => registerQASession({
+      sessionList, context: makeContext(id), roleKey: id, userId: id, origin: 'local-test',
+      email: 'synthetic-' + id,
+      login: async (page, origin, email) => {
+        assert.equal(page.id, id);
+        assert.equal(origin, 'local-test');
+        assert.equal(email, 'synthetic-' + id);
+        assert.equal(sessionList.find(s => s.roleKey === id).authPage, page);
+        signedIn.add(id);
+        if (id === 'A' && scenario.loginFail) throw Error('login failure');
+        return id === 'A' && scenario.mismatch ? 'wrong' : id;
+      },
+      subjectOf: token => token,
+    });
+    if (scenario.loginFail || scenario.mismatch || scenario.pageFail) {
+      await assert.rejects(register('A'), /login failure|Subject mismatch|page failure/);
+      assert.equal(sessionList.length, 1);
+    } else {
+      assert.equal(await register('A'), sessionList[0]);
+    }
+    if (scenario.two) await register('B');
+    const cleanupFailed = await cleanupQASessions(sessionList, async page => {
+      events.push('signout:' + page.id);
+      if (page.id === 'A' && scenario.signoutFail) throw Error('sign-out failure');
+      signedIn.delete(page.id);
+    });
+    assert.deepEqual(events, scenario.expected);
+    assert.equal(cleanupFailed, Boolean(scenario.cleanupFailed));
+    assert.deepEqual([...signedIn], scenario.signoutFail ? ['A'] : []);
+  });
+}
