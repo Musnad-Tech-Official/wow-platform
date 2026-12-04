@@ -59,6 +59,12 @@ if (( ready != 1 )); then
   exit 1
 fi
 
+# The HTML endpoint is not evidence that Metro's first on-demand web bundle
+# has compiled. Check the actual script referenced by that HTML using one
+# bounded 60-second readiness budget, then retain the browser's own timeouts.
+node --test scripts/test-merchant-metro-readiness.cjs
+node scripts/lib/merchant-metro-readiness.cjs "$url/"
+
 # Fail fast on a blank app rather than waiting through thirteen equivalent timeouts.
 printf 'Checking MER-BOOTSTRAP against live Metro and HMR...\n'
 WOW_MERCHANT_WEB_URL="$url" WOW_MERCHANT_BOOTSTRAP_TIMEOUT_MS=60000 \
