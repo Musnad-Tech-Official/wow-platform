@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { REQUIRED_ROLES, loadExtendedConfig } = require('./lib/stage6-extended-config.cjs');
 const {
   PNG,
   PDF,
@@ -33,7 +34,7 @@ test('Stage 6 Batch 1 extended Playwright runner parses cleanly without hardcode
   assert.match(src, /@clerk\/clerk-js@6\.40\.1\/dist\/clerk\.browser\.js/);
   assert.doesNotMatch(src, /@clerk\/clerk-js@latest/);
   assert.match(src, /probeNamespace,/);
-  assert.match(src, /process\.env\.GITHUB_RUN_ATTEMPT/);
+  assert.match(src, /loadExtendedConfig\(process\.env\)/);
   assert.doesNotMatch(src, /\+clerk_test@|code:\s*['"]\d{6}['"]/i);
 });
 
@@ -290,4 +291,29 @@ test('QA negative probe keys are reconstructable and distinct by CI attempt', ()
   assert.match(a, /^synthetic\/[0-9a-f]{48}\.pdf$/);
   assert.throws(() => createProbeKeyFactory('private value'), /Invalid QA run namespace/);
   assert.throws(() => first('synthetic/invalid.pdf'), /Invalid QA probe key/);
+});
+
+
+test('Protected configuration: valid synthetic JSON and safe failure labels', () => {
+  const roles = Object.fromEntries(REQUIRED_ROLES.map((role,i) => [role, {email:'synthetic'+i+'@example.invalid',userId:'user_Test'+i}]));
+  const fields = ['bizB','bizASecond','brA1','brA2','pendingPaymentId','draftOfferVersionId','publishedOfferId','pendingOfferVersionId','pendingVerificationId','openComplaintId'];
+  const fixtures = Object.fromEntries(fields.map((field,i) => [field,'11111111-1111-4111-8111-'+String(i+1).padStart(12,'0')]));
+  fixtures.bizA='6b092933-1b0e-4db8-91ec-e14733353736';
+  fixtures.confidentialMarker='synthetic-test-marker';
+  const env = {WOW_EXTENDED_ROLES_JSON:JSON.stringify(roles),WOW_EXTENDED_FIXTURES_JSON:JSON.stringify(fixtures),GITHUB_RUN_ID:'12345',GITHUB_RUN_ATTEMPT:'1'};
+  assert.equal(loadExtendedConfig(env).probeNamespace,'12345:1');
+  const reject = (changes, expected) => {
+    assert.throws(() => loadExtendedConfig({...env,...changes}), error => error.message===expected && !error.message.includes('PRIVATE_SENTINEL'));
+  };
+  reject({WOW_EXTENDED_ROLES_JSON:''}, 'WOW_EXTENDED_ROLES_JSON: missing');
+  reject({WOW_EXTENDED_ROLES_JSON:'PRIVATE_SENTINEL{'}, 'WOW_EXTENDED_ROLES_JSON: invalid JSON');
+  reject({WOW_EXTENDED_ROLES_JSON:'null'}, 'WOW_EXTENDED_ROLES_JSON: expected JSON object');
+  reject({WOW_EXTENDED_ROLES_JSON:JSON.stringify({...roles,owner:{email:'test@example.invalid',userId:'PRIVATE_SENTINEL'}})}, 'WOW_EXTENDED_ROLES_JSON: owner: invalid subject');
+  reject({WOW_EXTENDED_ROLES_JSON:JSON.stringify({...roles,nonowner:roles.owner})}, 'WOW_EXTENDED_ROLES_JSON: nonowner: duplicate email');
+  reject({WOW_EXTENDED_FIXTURES_JSON:''}, 'WOW_EXTENDED_FIXTURES_JSON: missing');
+  reject({WOW_EXTENDED_FIXTURES_JSON:'PRIVATE_SENTINEL{'}, 'WOW_EXTENDED_FIXTURES_JSON: invalid JSON');
+  reject({WOW_EXTENDED_FIXTURES_JSON:JSON.stringify({...fixtures,bizB:'PRIVATE_SENTINEL'})}, 'WOW_EXTENDED_FIXTURES_JSON: bizB: invalid UUID');
+  reject({WOW_EXTENDED_FIXTURES_JSON:JSON.stringify({...fixtures,bizB:fixtures.bizA})}, 'WOW_EXTENDED_FIXTURES_JSON: businesses must be distinct');
+  reject({GITHUB_RUN_ID:''}, 'GITHUB_RUN_ID: missing or invalid');
+  reject({GITHUB_RUN_ATTEMPT:'PRIVATE_SENTINEL'}, 'GITHUB_RUN_ATTEMPT: missing or invalid');
 });
