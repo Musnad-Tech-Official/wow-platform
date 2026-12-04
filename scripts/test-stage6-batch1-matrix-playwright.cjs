@@ -15,6 +15,7 @@ const {
   verifyExtendedRoleAndWorkflowMatrix,
 } = require('./lib/stage6-batch1-extended.cjs');
 const { registerQASession, cleanupQASessions } = require('./lib/stage6-qa-session-lifecycle.cjs');
+const { merchantJourney } = require('./lib/stage6-merchant-journey.cjs');
 
 const SUPABASE_ORIGIN = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
 const { REQUIRED_ROLES, loadExtendedConfig } = require('./lib/stage6-extended-config.cjs');
@@ -258,6 +259,39 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     const published = await rpcResult('guest', 'wow_public_get_offer', { p_offer_id: fixtures.publishedOfferId });
     assert.ok(published.ok && published.data?.id === fixtures.publishedOfferId && published.data.title && published.data.business_id === fixtures.bizA, 'Published QA offer not visible in public discovery');
 
+    // Read-only SPA journeys first, before mutation: Customer (W00-W02), Merchant multi-business & complaint switch (W03-W09), Admin (W06-W07).
+    phase = 'Customer SPA';
+    const custUi = await sessions.custA.context.newPage();
+    try {
+      await custUi.goto(`${origins.customer}/offer/${fixtures.publishedOfferId}`, { waitUntil: 'domcontentloaded' });
+      await custUi.getByText(published.data.title, { exact: true }).first().waitFor({ timeout: 30000 });
+    } finally {
+      await custUi.close();
+    }
+
+    phase = 'Merchant SPA: page creation';
+    const ownerUi = await sessions.owner.context.newPage();
+    try {
+      await merchantJourney({
+        page: ownerUi, origin: origins.merchant, fixtures,
+        names: { a: a.name, aSecond: aSecond.name, b: b.name, offer: published.data.title },
+        setPhase: value => { phase = value; },
+      });
+    } finally {
+      await ownerUi.close();
+    }
+
+    phase = 'Admin SPA';
+    const adminUi = await sessions.admReviewer.context.newPage();
+    try {
+      await adminUi.setViewportSize({ width: 1440, height: 900 });
+      await adminUi.goto(`${origins.admin}/verifications`, { waitUntil: 'domcontentloaded' });
+      await adminUi.getByText('الأنشطة والفروع وطلبات المراجعة', { exact: false }).first().waitFor({ timeout: 30000 });
+    } finally {
+      await adminUi.close();
+    }
+    console.log('PASS: Batch 1 authenticated Customer, Merchant multi-business, and Admin SPA checks.');
+
     phase = 'Storage';
     // 1. Positive + negative + expiry Storage verification across all 4 writable buckets + reserved bucket.
     const actorIds = Object.fromEntries(REQUIRED_ROLES.map((k) => [k, roles[k].userId]));
@@ -278,46 +312,7 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     const matrixRes = await verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult });
     console.log(`PASS: Batch 1 RPC role/workflow groups=${matrixRes.passed.join(',')}`);
 
-    // 3. Real Playwright SPA journeys: Customer (W00-W02), Merchant multi-business & complaint switch (W03-W09), Admin (W06-W07).
-    phase = 'Customer SPA';
-    const custUi = await sessions.custA.context.newPage();
-    try {
-      await custUi.goto(`${origins.customer}/offer/${fixtures.publishedOfferId}`, { waitUntil: 'domcontentloaded' });
-      await custUi.getByText(published.data.title, { exact: true }).first().waitFor({ timeout: 30000 });
-    } finally {
-      await custUi.close();
-    }
 
-    phase = 'Merchant SPA';
-    const ownerUi = await sessions.owner.context.newPage();
-    try {
-      await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizA}`, { waitUntil: 'domcontentloaded' });
-      await ownerUi.getByText('لوحة التاجر', { exact: true }).first().waitFor({ timeout: 30000 });
-      await ownerUi.getByLabel('النشاط الحالي: ' + a.name, { exact: true }).first().waitFor({ timeout: 30000 });
-      await ownerUi.goto(`${origins.merchant}/complaints/details?complaintId=${fixtures.openComplaintId}&businessId=${fixtures.bizA}`, {
-        waitUntil: 'domcontentloaded',
-      });
-      await ownerUi.getByText('تفاصيل الشكوى', { exact: true }).first().waitFor({ timeout: 30000 });
-      await ownerUi.getByText(published.data.title, { exact: true }).first().waitFor({ timeout: 30000 });
-      await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizASecond}`, { waitUntil: 'domcontentloaded' });
-      await ownerUi.getByLabel('النشاط الحالي: ' + aSecond.name, { exact: true }).first().waitFor({ timeout: 30000 });
-      await ownerUi.goto(`${origins.merchant}/?businessId=${fixtures.bizB}`, { waitUntil: 'domcontentloaded' });
-      await ownerUi.getByText('لوحة التاجر', { exact: true }).first().waitFor({ timeout: 30000 });
-      await ownerUi.getByLabel('النشاط الحالي: ' + b.name, { exact: true }).waitFor({ state: 'hidden', timeout: 30000 });
-    } finally {
-      await ownerUi.close();
-    }
-
-    phase = 'Admin SPA';
-    const adminUi = await sessions.admReviewer.context.newPage();
-    try {
-      await adminUi.setViewportSize({ width: 1440, height: 900 });
-      await adminUi.goto(`${origins.admin}/verifications`, { waitUntil: 'domcontentloaded' });
-      await adminUi.getByText('الأنشطة والفروع وطلبات المراجعة', { exact: false }).first().waitFor({ timeout: 30000 });
-    } finally {
-      await adminUi.close();
-    }
-    console.log('PASS: Batch 1 authenticated Customer, Merchant multi-business, and Admin SPA checks.');
   } finally {
     let cleanupFailed = await cleanupQASessions(sessionList, (page) => endSession(page));
     // Complete remaining teardown even if closing the browser itself fails.
@@ -336,6 +331,7 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
       phase = 'session cleanup';
       throw Error('Batch 1 QA session cleanup failed; revoke active sessions before retry.');
     }
+    console.log('PASS: QA browser sign-out and context cleanup');
   }
   } catch {
     // Keep role/phase diagnostics only. Assertion actual/expected, browser traces,
