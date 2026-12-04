@@ -34,7 +34,16 @@ async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
     // Absence alone could pass while the authorized business list is loading.
     // The application deliberately resolves an inaccessible deep link to null.
     await step('other owner rejected', async () => {
-      await visible(selected('اختر النشاط التجاري'));
+      const placeholder = selected('اختر النشاط التجاري');
+      await visible(placeholder);
+      await placeholder.click();
+      // Wait for the modal to contain actual authorized businesses. This
+      // proves the list has loaded, rather than accepting an initial blank state.
+      await visible(page.getByRole('button', { name: names.a, exact: true }).first());
+      await visible(page.getByRole('button', { name: names.aSecond, exact: true }).first());
+      await page.getByRole('button', { name: names.b, exact: true }).waitFor({ state: 'hidden', timeout: 30000 });
+      await page.getByRole('button', { name: 'إغلاق', exact: true }).first().click();
+      await visible(placeholder);
       await selected(names.b).waitFor({ state: 'hidden', timeout: 30000 });
     });
   } catch {
