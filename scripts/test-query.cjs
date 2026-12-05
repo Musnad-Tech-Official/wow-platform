@@ -1776,3 +1776,56 @@ test('Stage 6 cache invalidation: business, pause, draft and verification mutati
     assert.equal(queryClient.getQueryState(detailKey).isInvalidated, true, label + ' must invalidate businesses.detail');
   }
 });
+
+
+test('deferred navigation mounts once with the settled auth cache, preserving isolation on real scope changes', async () => {
+  let mounts = 0, unmounts = 0, current, seenUsers = [];
+  function NavigatorProbe() {
+    current = recordClient();
+    seenUsers.push(api.useWowApiContext().userId);
+    React.useEffect(() => { mounts++; return () => { unmounts++; }; }, []);
+    return null;
+  }
+  const tree = overrides => provider(h(NavigatorProbe), {
+    deferChildrenUntilAuthReady: true, ...overrides,
+  });
+  const renderer = await mount(tree({ isAuthReady: false, userId: null, sessionScopeKey: null }));
+  assert.equal(mounts, 0, 'Do not initialize navigation during auth restoration');
+  await update(renderer, tree({ isAuthReady: false, userId: 'user_a', sessionScopeKey: null }));
+  assert.equal(mounts, 0, 'Partial identity is not a usable scope');
+  await update(renderer, tree({ isAuthReady: true, userId: 'user_a', sessionScopeKey: null }));
+  assert.equal(mounts, 0, 'Signed-in identity without a session must not mount navigation');
+  await update(renderer, tree({}));
+  assert.equal(mounts, 1);
+  assert.equal(unmounts, 0);
+  assert.deepEqual(seenUsers, ['user_a']);
+  const first = current;
+  first.setQueryData(['private'], 'synthetic');
+  await update(renderer, tree({}));
+  assert.equal(mounts, 1);
+  assert.equal(current, first);
+  await update(renderer, tree({ sessionScopeKey: scope('user_a', 'session_new') }));
+  assert.equal(mounts, 2);
+  assert.notEqual(current, first);
+  assert.equal(current.getQueryData(['private']), undefined);
+  assert.equal(first.getQueryCache().getAll().length, 0);
+  const second = current;
+  second.setQueryData(['private'], 'synthetic');
+  await update(renderer, tree({ userId: null, sessionScopeKey: null, getClient: () => null }));
+  assert.equal(mounts, 3, 'A settled guest must still be able to mount its routes');
+  assert.equal(seenUsers.at(-1), null);
+  assert.notEqual(current, second);
+  assert.equal(second.getQueryCache().getAll().length, 0);
+  assert.equal(current.getQueryData(['private']), undefined);
+  const count = mounts;
+  const guest = await mount(tree({ isAuthReady: false, userId: null, sessionScopeKey: null }));
+  assert.equal(mounts, count);
+  await update(guest, tree({ isAuthReady: true, userId: null, sessionScopeKey: null, getClient: () => null }));
+  assert.equal(mounts, count + 1, 'Fresh guest bootstrap still mounts navigation');
+  const { readFileSync } = require('node:fs');
+  for (const app of ['merchant', 'admin']) {
+    const layout = readFileSync(resolve(root, 'apps', app, 'src/app/_layout.tsx'), 'utf8');
+    assert.match(layout, /isAuthReady\s*=\s*Boolean\(isLoaded\s*&&\s*\(!isSignedIn\s*\|\|\s*sessionScopeKey\)\)/);
+    assert.match(layout, /isAuthReady=\{isAuthReady\}\s+deferChildrenUntilAuthReady/);
+  }
+});
