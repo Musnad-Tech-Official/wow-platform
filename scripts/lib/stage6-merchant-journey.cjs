@@ -1,6 +1,18 @@
 'use strict';
 // Fixed checkpoints and bounded, content-free diagnostics. Never log raw URLs,
 // page text, screenshots, cookies, provider responses, IDs or exception payloads.
+// The complaint list can remain mounted but hidden after router.push.
+// Resolve the title only inside the unique authorized-information detail section.
+// Strict locator semantics intentionally reject ambiguous or missing detail fields.
+function complaintTitleLocator(page, title) {
+  return page.getByText('معلومات مصرح بها', { exact: true })
+    .locator('..').getByText(title, { exact: true });
+}
+async function assertComplaintTitle(page, title, timeout = 30000) {
+  await page.getByText('معلومات مصرح بها', { exact: true })
+    .waitFor({ state: 'visible', timeout });
+  await complaintTitleLocator(page, title).waitFor({ state: 'visible', timeout });
+}
 async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
   const diagnostics = { pageErrors: 0, failedRequests: 0, httpErrors: 0 };
   const failures = [];
@@ -54,7 +66,8 @@ async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
       complaintUnavailable: text('الحالة غير متاحة'),
       complaintLoading: text('جارٍ تحميل الشكوى...'),
       complaintAuthorizedInfo: text('معلومات مصرح بها'),
-      complaintExpectedTitle: text(names.offer),
+      complaintExpectedTitle: complaintTitleLocator(page, names.offer),
+      complaintGlobalFirstTitle: text(names.offer),
     })) flags[key] = await locator.isVisible().catch(() => false);
     let scope = null;
     try {
@@ -79,7 +92,7 @@ async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
     await step('business A selection', () => visible(selected(names.a)));
     await step('complaint navigation', () => navigate(complaintRoute));
     await step('complaint heading', () => visible(text('تفاصيل الشكوى')));
-    await step('complaint offer title', () => visible(text(names.offer)));
+    await step('complaint offer title', () => assertComplaintTitle(page, names.offer));
     await step('complaint direct scope', () => checkPath(complaintRoute));
   });
   await independently(async () => {
@@ -97,14 +110,14 @@ async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
       const caseLabel = 'شكوى حالة ' + fixtures.openComplaintId.slice(0,8).toUpperCase();
       await page.getByRole('button', {name: caseLabel, exact: true}).click();
       await visible(text('تفاصيل الشكوى'));
-      await visible(text(names.offer));
+      await assertComplaintTitle(page, names.offer);
       checkPath(complaintRoute);
     });
     await step('complaint reload', async () => {
       const response = await page.reload({waitUntil:'domcontentloaded'});
       if (response?.status() !== 200) throw Error('Merchant reload failed');
       await visible(text('تفاصيل الشكوى'));
-      await visible(text(names.offer));
+      await assertComplaintTitle(page, names.offer);
       checkPath(complaintRoute);
     });
   });
@@ -138,4 +151,4 @@ async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
     throw Error('Merchant SPA checkpoint failed');
   }
 }
-module.exports = { merchantJourney };
+module.exports = { merchantJourney, complaintTitleLocator, assertComplaintTitle };
