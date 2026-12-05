@@ -8,6 +8,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
 const { chromium } = require('playwright');
+const { complaintTitleLocator, assertComplaintTitle } = require('./lib/stage6-merchant-journey.cjs');
 
 const rootUrl = process.env.WOW_MERCHANT_WEB_URL;
 const exportDir = process.env.WOW_MERCHANT_WEB_EXPORT_DIR || path.resolve(__dirname, '../apps/merchant/dist');
@@ -409,8 +410,8 @@ test('PLAYWRIGHT DIAGNOSTIC: MER-09 detail title versus retained list match', as
     await authorized.waitFor({ state: 'visible', timeout: 20000 });
     const section = authorized.locator('..');
     const globalMatches = page.getByText(offer, { exact: true });
-    const detailMatches = section.getByText(offer, { exact: true });
-    await detailMatches.waitFor({ state: 'visible', timeout: 20000 });
+    const detailMatches = complaintTitleLocator(page, offer);
+    await assertComplaintTitle(page, offer, 20000);
     const result = {
       exactMatches: await globalMatches.count(),
       firstVisible: await globalMatches.first().isVisible(),
@@ -419,11 +420,20 @@ test('PLAYWRIGHT DIAGNOSTIC: MER-09 detail title versus retained list match', as
     };
     assert.equal(result.detailMatches, 1);
     assert.equal(result.detailVisible, true);
-    assert.equal(await section.getByText('ملحقات هاتف مختارة', { exact: true }).count(), 0);
+    const wrongOffer = 'ملحقات هاتف مختارة';
+    assert.ok(await page.getByText(wrongOffer, { exact: true }).count() > 0, 'unrelated title remains mounted in list');
+    assert.equal(await section.getByText(wrongOffer, { exact: true }).count(), 0);
+    await assert.rejects(assertComplaintTitle(page, wrongOffer, 500), {name: 'TimeoutError'});
     console.log('MER-09 title locator evidence: ' + JSON.stringify(result));
-    // A missing global-first failure is evidence too; do not force a reproduction.
+    // Do not require a hidden screen to remain mounted in future router versions.
     console.log('MER-09 hidden-first mechanism reproduced: ' +
       (result.exactMatches > 1 && !result.firstVisible && result.detailVisible));
+    const response = await page.reload({waitUntil:'domcontentloaded'});
+    assert.equal(response?.status(), 200);
+    await assertComplaintTitle(page, offer, 20000);
+    assert.equal(new URL(page.url()).pathname, route.pathname);
+    assert.equal(new URL(page.url()).searchParams.get('complaintId'), 'case-018-uuid');
+    assert.equal(new URL(page.url()).searchParams.get('preview'), '1');
   } finally {
     await context.close();
   }
