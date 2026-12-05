@@ -259,36 +259,48 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     const published = await rpcResult('guest', 'wow_public_get_offer', { p_offer_id: fixtures.publishedOfferId });
     assert.ok(published.ok && published.data?.id === fixtures.publishedOfferId && published.data.title && published.data.business_id === fixtures.bizA, 'Published QA offer not visible in public discovery');
 
-    // Read-only SPA journeys first, before mutation: Customer (W00-W02), Merchant multi-business & complaint switch (W03-W09), Admin (W06-W07).
-    phase = 'Customer SPA';
-    const custUi = await sessions.custA.context.newPage();
-    try {
+    // Each signed read-only app journey is independent. Capture all available
+    // evidence in one protected run, without performing writes if any UI fails.
+    const uiFailures = [];
+    const verifyUi = async (label, context, action) => {
+      phase = label + ' SPA: page creation';
+      let page;
+      try {
+        page = await context.newPage();
+        phase = label + ' SPA';
+        await action(page);
+        console.log('PASS: ' + label + ' authenticated SPA');
+      } catch {
+        uiFailures.push(phase);
+        console.log('FAIL: signed UI phase: ' + phase);
+      } finally {
+        if (page) {
+          try { await page.close(); } catch {
+            uiFailures.push(label + ' SPA: page cleanup');
+            console.log('FAIL: signed UI page cleanup: ' + label);
+          }
+        }
+      }
+    };
+    await verifyUi('Customer', sessions.custA.context, async custUi => {
       await custUi.goto(`${origins.customer}/offer/${fixtures.publishedOfferId}`, { waitUntil: 'domcontentloaded' });
       await custUi.getByText(published.data.title, { exact: true }).first().waitFor({ timeout: 30000 });
-    } finally {
-      await custUi.close();
-    }
-
-    phase = 'Merchant SPA: page creation';
-    const ownerUi = await sessions.owner.context.newPage();
-    try {
+    });
+    await verifyUi('Merchant', sessions.owner.context, async ownerUi => {
       await merchantJourney({
         page: ownerUi, origin: origins.merchant, fixtures,
         names: { a: a.name, aSecond: aSecond.name, b: b.name, offer: published.data.title },
         setPhase: value => { phase = value; },
       });
-    } finally {
-      await ownerUi.close();
-    }
-
-    phase = 'Admin SPA';
-    const adminUi = await sessions.admReviewer.context.newPage();
-    try {
+    });
+    await verifyUi('Admin', sessions.admReviewer.context, async adminUi => {
       await adminUi.setViewportSize({ width: 1440, height: 900 });
       await adminUi.goto(`${origins.admin}/verifications`, { waitUntil: 'domcontentloaded' });
       await adminUi.getByText('الأنشطة والفروع وطلبات المراجعة', { exact: false }).first().waitFor({ timeout: 30000 });
-    } finally {
-      await adminUi.close();
+    });
+    if (uiFailures.length) {
+      phase = uiFailures[0];
+      throw Error('Signed read-only UI checks failed');
     }
     console.log('PASS: Batch 1 authenticated Customer, Merchant multi-business, and Admin SPA checks.');
 

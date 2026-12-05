@@ -321,41 +321,52 @@ test('Protected configuration: valid synthetic JSON and safe failure labels', ()
 
 const { merchantJourney } = require('./lib/stage6-merchant-journey.cjs');
 
-test('Merchant journey: exact checkpoints, authorized list and no private diagnostic values', async () => {
-  const phases = [], calls = [], events = {};
-  let failAt = null;
+test('Merchant journey: independent direct and in-app paths, scoped URL and safe diagnostics', async () => {
+  const phases = [], calls = [];
+  let failAt = null, current = 'http://127.0.0.1:1/', badScope = false;
   const privateName = 'PRIVATE_SENTINEL';
+  const origin = 'http://127.0.0.1:1';
+  const fixture = {bizA:'A',bizASecond:'A2',bizB:'B',openComplaintId:'12345678-C'};
   const locator = name => ({
     first() { return this; },
     async waitFor(opts) { calls.push([name,opts.state]); if (failAt === name) throw Error(privateName); },
-    async click() { calls.push([name,'click']); },
+    async click() {
+      calls.push([name,'click']);
+      if (name === 'الشكاوى') current = origin + '/complaints?businessId=A';
+      if (name === 'شكوى حالة 12345678') current = origin + '/complaints/details?complaintId=12345678-C&businessId=' + (badScope ? 'B' : 'A');
+    },
     async isVisible() { return true; }
   });
   const page = {
-    on(name, callback) { events[name]=callback; },
+    on() {},
     getByText(name) { return locator(name); },
-    getByRole(role, {name}) { assert.equal(role,'button'); return locator(name); },
-    async goto() { return {status:()=>200}; }
+    getByRole(role, {name}) { assert.ok(['button','tab'].includes(role)); return locator(name); },
+    async goto(url) { current=url; return {status:()=>200}; },
+    async reload() { return {status:()=>200}; },
+    url() { return current; }
   };
-  const args = {
-    page, origin:'http://127.0.0.1:1',
-    fixtures:{bizA:'A',bizASecond:'A2',bizB:'B',openComplaintId:'C'},
+  const args = {page,origin,fixtures:fixture,
     names:{a:privateName,aSecond:'second',b:'other',offer:'offer'},
-    setPhase:phase=>phases.push(phase)
-  };
+    setPhase:phase=>phases.push(phase)};
   const logs=[];
   const original=console.log;
   console.log=(...values)=>logs.push(values.join(' '));
   try {
     await merchantJourney(args);
-    assert.equal(phases.length,11);
+    assert.equal(phases.length,16);
     assert.equal(phases.at(-1),'Merchant SPA: other owner rejected');
     assert.ok(calls.some(([name,state])=>name==='second'&&state==='visible'));
     assert.ok(calls.some(([name,state])=>name==='other'&&state==='hidden'));
-    failAt='النشاط الحالي: '+privateName;
+    assert.ok(calls.some(([name,state])=>name==='شكوى حالة 12345678'&&state==='click'));
+    failAt='تفاصيل الشكوى';
     await assert.rejects(merchantJourney(args), {message:'Merchant SPA checkpoint failed'});
-    assert.equal(phases.at(-1),'Merchant SPA: business A selection');
+    assert.equal(phases.at(-1),'Merchant SPA: complaint heading');
+    assert.ok(logs.some(line=>line.includes('in-app complaint detail')));
     assert.ok(logs.some(line=>line.includes('FAIL: Merchant SPA diagnostic')));
-    assert.ok(logs.every(line=>!line.includes(privateName)));
+    failAt=null;
+    badScope=true;
+    await assert.rejects(merchantJourney(args), {message:'Merchant SPA checkpoint failed'});
+    assert.equal(phases.at(-1),'Merchant SPA: in-app complaint detail');
+    assert.ok(logs.every(line=>!line.includes(privateName)&&!line.includes('12345678-C')));
   } finally { console.log=original; }
 });

@@ -328,3 +328,42 @@ test('Stage 6: Merchant recovery preserves safe guest history and rejects direct
   assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });
+
+
+test('MER-09: production guest preserves complaint deep-link destination and scope without private access', { skip: !expectProductionPreviewDenied }, async () => {
+  const context=await (await browser()).newContext({viewport:{width:390,height:844}});
+  const page=await context.newPage();
+  const errors=[], writes=[];
+  page.on('pageerror',e=>errors.push(safeDiagnostic(e.message)));
+  page.on('request',request=>{
+    const method=request.method(),url=new URL(request.url());
+    if (/\/rest\/v1\//.test(url.pathname) &&
+        (['PATCH','PUT','DELETE'].includes(method) ||
+         (method==='POST'&&!url.pathname.includes('/rpc/')) ||
+         /\/rpc\/wow_(?:create|update|delete|save|submit|set|approve|reject|upload)/.test(url.pathname))) writes.push(method);
+  });
+  const complaintId='11111111-1111-4111-8111-111111111111';
+  const businessId='22222222-2222-4222-8222-222222222222';
+  const destination=new URL('/complaints/details',origin);
+  destination.searchParams.set('complaintId',complaintId);
+  destination.searchParams.set('businessId',businessId);
+  const verify=async()=>{
+    await page.getByText('تسجيل الدخول مطلوب',{exact:true}).first().waitFor({timeout:20000});
+    const actual=new URL(page.url());
+    assert.equal(actual.origin,destination.origin);
+    assert.equal(actual.pathname,destination.pathname,'Production complaint route must not silently reset to home');
+    assert.equal(actual.searchParams.get('complaintId'),complaintId);
+    assert.equal(actual.searchParams.get('businessId'),businessId);
+    assert.equal(await page.getByText('تفاصيل الشكوى',{exact:true}).count(),0,'Private complaint page must remain gated');
+  };
+  try {
+    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+    await page.getByText('تسجيل الدخول مطلوب',{exact:true}).first().waitFor({timeout:20000});
+    await page.goto(destination.href,{waitUntil:'domcontentloaded'});
+    await verify();
+    await page.reload({waitUntil:'domcontentloaded'});
+    await verify();
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(writes,[]);
+  } finally { await context.close(); }
+});
