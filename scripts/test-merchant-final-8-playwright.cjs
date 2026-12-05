@@ -8,6 +8,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
 const { chromium } = require('playwright');
+const { complaintTitleLocator, assertComplaintTitle } = require('./lib/stage6-merchant-journey.cjs');
 
 const rootUrl = process.env.WOW_MERCHANT_WEB_URL;
 const exportDir = process.env.WOW_MERCHANT_WEB_EXPORT_DIR || path.resolve(__dirname, '../apps/merchant/dist');
@@ -384,6 +385,55 @@ test('PLAYWRIGHT INTERACTION: complaint filters show only selected status', asyn
     assert.equal(await page.getByText('CASE-018').count(), 0);
     await page.getByRole('tab', { name: 'الكل' }).click();
     await page.getByText('CASE-018').waitFor();
+  } finally {
+    await context.close();
+  }
+});
+
+// DEC-013: discriminate a retained hidden list match from a missing detail title.
+// Real Expo development preview only; synthetic records, no signed acceptance claim.
+test('PLAYWRIGHT DIAGNOSTIC: MER-09 detail title versus retained list match', async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const page = await context.newPage();
+  try {
+    const offer = 'سماعات لاسلكية مع ضمان المحل';
+    await openPreview(page, new URL('/complaints?preview=1', origin));
+    const card = page.getByRole('button', { name: 'شكوى CASE-018', exact: true });
+    await card.getByText(offer, { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+    await card.click();
+    await page.getByText('تفاصيل الشكوى', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+    const route = new URL(page.url());
+    assert.equal(route.pathname, '/complaints/details');
+    assert.equal(route.searchParams.get('complaintId'), 'case-018-uuid');
+    assert.equal(route.searchParams.get('preview'), '1');
+    const authorized = page.getByText('معلومات مصرح بها', { exact: true });
+    await authorized.waitFor({ state: 'visible', timeout: 20000 });
+    const section = authorized.locator('..');
+    const globalMatches = page.getByText(offer, { exact: true });
+    const detailMatches = complaintTitleLocator(page, offer);
+    await assertComplaintTitle(page, offer, 20000);
+    const result = {
+      exactMatches: await globalMatches.count(),
+      firstVisible: await globalMatches.first().isVisible(),
+      detailMatches: await detailMatches.count(),
+      detailVisible: await detailMatches.isVisible(),
+    };
+    assert.equal(result.detailMatches, 1);
+    assert.equal(result.detailVisible, true);
+    const wrongOffer = 'ملحقات هاتف مختارة';
+    assert.ok(await page.getByText(wrongOffer, { exact: true }).count() > 0, 'unrelated title remains mounted in list');
+    assert.equal(await section.getByText(wrongOffer, { exact: true }).count(), 0);
+    await assert.rejects(assertComplaintTitle(page, wrongOffer, 500), {name: 'TimeoutError'});
+    console.log('MER-09 title locator evidence: ' + JSON.stringify(result));
+    // Do not require a hidden screen to remain mounted in future router versions.
+    console.log('MER-09 hidden-first mechanism reproduced: ' +
+      (result.exactMatches > 1 && !result.firstVisible && result.detailVisible));
+    const response = await page.reload({waitUntil:'domcontentloaded'});
+    assert.equal(response?.status(), 200);
+    await assertComplaintTitle(page, offer, 20000);
+    assert.equal(new URL(page.url()).pathname, route.pathname);
+    assert.equal(new URL(page.url()).searchParams.get('complaintId'), 'case-018-uuid');
+    assert.equal(new URL(page.url()).searchParams.get('preview'), '1');
   } finally {
     await context.close();
   }

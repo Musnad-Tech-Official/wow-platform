@@ -319,7 +319,7 @@ test('Protected configuration: valid synthetic JSON and safe failure labels', ()
 });
 
 
-const { merchantJourney } = require('./lib/stage6-merchant-journey.cjs');
+const { merchantJourney, assertComplaintTitle } = require('./lib/stage6-merchant-journey.cjs');
 
 test('Merchant journey: independent direct and in-app paths, scoped URL and safe diagnostics', async () => {
   const phases = [], calls = [];
@@ -329,6 +329,7 @@ test('Merchant journey: independent direct and in-app paths, scoped URL and safe
   const fixture = {bizA:'A',bizASecond:'A2',bizB:'B',openComplaintId:'12345678-C'};
   const locator = name => ({
     first() { return this; },
+    locator(selector) { assert.equal(name, 'معلومات مصرح بها'); assert.equal(selector, '..'); return { getByText(title, opts) { assert.equal(opts.exact,true); return locator('detail:' + title); } }; },
     async waitFor(opts) { calls.push([name,opts.state]); if (failAt === name) throw Error(privateName); },
     async click() {
       calls.push([name,'click']);
@@ -354,6 +355,8 @@ test('Merchant journey: independent direct and in-app paths, scoped URL and safe
   try {
     await merchantJourney(args);
     assert.equal(phases.length,16);
+    assert.equal(calls.filter(([name,state])=>name==='detail:offer'&&state==='visible').length,3);
+    assert.equal(calls.filter(([name,state])=>name==='offer'&&state==='visible').length,0);
     assert.equal(phases.at(-1),'Merchant SPA: other owner rejected');
     assert.ok(calls.some(([name,state])=>name==='second'&&state==='visible'));
     assert.ok(calls.some(([name,state])=>name==='other'&&state==='hidden'));
@@ -369,4 +372,40 @@ test('Merchant journey: independent direct and in-app paths, scoped URL and safe
     assert.equal(phases.at(-1),'Merchant SPA: in-app complaint detail');
     assert.ok(logs.every(line=>!line.includes(privateName)&&!line.includes('12345678-C')));
   } finally { console.log=original; }
+});
+
+
+test('Merchant detail title assertion is strict and scoped, rejecting absent, hidden or ambiguous detail matches', async () => {
+  const calls = [];
+  let matches = 1, shown = true;
+  const page = {
+    getByText(text, opts) {
+      assert.equal(text, 'معلومات مصرح بها');
+      assert.equal(opts.exact, true);
+      return {
+        async waitFor(opts) { assert.equal(opts.state, 'visible'); },
+        locator(selector) {
+          assert.equal(selector, '..');
+          return {getByText(title, opts) {
+            assert.equal(title, 'expected exact title');
+            assert.equal(opts.exact, true);
+            return {async waitFor(opts) {
+              calls.push(opts);
+              assert.equal(matches, 1, 'strict detail title count');
+              assert.equal(shown, true, 'detail title visible');
+            }};
+          }};
+        }
+      };
+    }
+  };
+  await assertComplaintTitle(page, 'expected exact title');
+  matches = 0;
+  await assert.rejects(assertComplaintTitle(page, 'expected exact title'), /strict detail title count/);
+  matches = 2;
+  await assert.rejects(assertComplaintTitle(page, 'expected exact title'), /strict detail title count/);
+  matches = 1;
+  shown = false;
+  await assert.rejects(assertComplaintTitle(page, 'expected exact title'), /detail title visible/);
+  assert.deepEqual(calls, Array.from({length:4}, () => ({state:'visible',timeout:30000})));
 });
