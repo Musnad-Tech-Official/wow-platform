@@ -389,6 +389,46 @@ test('PLAYWRIGHT INTERACTION: complaint filters show only selected status', asyn
   }
 });
 
+// DEC-013: discriminate a retained hidden list match from a missing detail title.
+// Real Expo development preview only; synthetic records, no signed acceptance claim.
+test('PLAYWRIGHT DIAGNOSTIC: MER-09 detail title versus retained list match', async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const page = await context.newPage();
+  try {
+    const offer = 'سماعات لاسلكية مع ضمان المحل';
+    await openPreview(page, new URL('/complaints?preview=1', origin));
+    const card = page.getByRole('button', { name: 'شكوى CASE-018', exact: true });
+    await card.getByText(offer, { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+    await card.click();
+    await page.getByText('تفاصيل الشكوى', { exact: true }).waitFor({ state: 'visible', timeout: 20000 });
+    const route = new URL(page.url());
+    assert.equal(route.pathname, '/complaints/details');
+    assert.equal(route.searchParams.get('complaintId'), 'case-018-uuid');
+    assert.equal(route.searchParams.get('preview'), '1');
+    const authorized = page.getByText('معلومات مصرح بها', { exact: true });
+    await authorized.waitFor({ state: 'visible', timeout: 20000 });
+    const section = authorized.locator('..');
+    const globalMatches = page.getByText(offer, { exact: true });
+    const detailMatches = section.getByText(offer, { exact: true });
+    await detailMatches.waitFor({ state: 'visible', timeout: 20000 });
+    const result = {
+      exactMatches: await globalMatches.count(),
+      firstVisible: await globalMatches.first().isVisible(),
+      detailMatches: await detailMatches.count(),
+      detailVisible: await detailMatches.isVisible(),
+    };
+    assert.equal(result.detailMatches, 1);
+    assert.equal(result.detailVisible, true);
+    assert.equal(await section.getByText('ملحقات هاتف مختارة', { exact: true }).count(), 0);
+    console.log('MER-09 title locator evidence: ' + JSON.stringify(result));
+    // A missing global-first failure is evidence too; do not force a reproduction.
+    console.log('MER-09 hidden-first mechanism reproduced: ' +
+      (result.exactMatches > 1 && !result.firstVisible && result.detailVisible));
+  } finally {
+    await context.close();
+  }
+});
+
 test('PLAYWRIGHT INTERACTION: delegated team active/former tabs remain separate', async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
   const page = await context.newPage();
