@@ -12,6 +12,9 @@ export interface WowQueryProviderProps {
   userId: string | null;
   sessionScopeKey: string | null;
   isAuthReady: boolean;
+  // Root navigators must not mount under the temporary signed-out cache during
+  // initial session restoration. A settled guest still mounts normally.
+  deferChildrenUntilAuthReady?: boolean;
 }
 
 export interface WowApiContextValue {
@@ -23,6 +26,10 @@ const WowApiContext = createContext<WowApiContextValue | null>(null);
 
 export function WowQueryProvider(props: WowQueryProviderProps) {
   useEffect(subscribeToNativeFocus, []);
+  if (props.deferChildrenUntilAuthReady &&
+      (!props.isAuthReady || (props.userId && !props.sessionScopeKey))) {
+    return null;
+  }
   const active = props.isAuthReady && props.userId && props.sessionScopeKey;
   // Replacing this subtree makes the new cache available in the very first render,
   // including a new session for the same user. Token refreshes do not change the key.

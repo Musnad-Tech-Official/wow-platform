@@ -51,8 +51,20 @@ async function merchantJourney({ page, origin, fixtures, names, setPhase }) {
       complaintError: text('تعذر تحميل الشكوى'),
       complaintList: text('شكاوى النشاط'),
       complaintHeading: text('تفاصيل الشكوى'),
+      complaintUnavailable: text('الحالة غير متاحة'),
+      complaintLoading: text('جارٍ تحميل الشكوى...'),
+      complaintAuthorizedInfo: text('معلومات مصرح بها'),
+      complaintExpectedTitle: text(names.offer),
     })) flags[key] = await locator.isVisible().catch(() => false);
-    console.log('FAIL: Merchant SPA diagnostic ' + JSON.stringify({checkpoint, path: safePath(), ...diagnostics, flags}));
+    let scope = null;
+    try {
+      const params = new URL(page.url()).searchParams;
+      scope = { businessA: params.get('businessId') === fixtures.bizA,
+        businessSecond: params.get('businessId') === fixtures.bizASecond,
+        businessOther: params.get('businessId') === fixtures.bizB,
+        complaintMatches: params.get('complaintId') === fixtures.openComplaintId };
+    } catch { /* Do not log malformed or private URL values. */ }
+    console.log('FAIL: Merchant SPA diagnostic ' + JSON.stringify({checkpoint, path: safePath(), scope, ...diagnostics, flags}));
     if (!firstFailure) firstFailure = checkpoint;
     failures.push(checkpoint);
   };

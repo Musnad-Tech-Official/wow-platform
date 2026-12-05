@@ -12,7 +12,7 @@ import { ThemeProvider, wowFonts } from '@wow/theme';
 import { WowAuthProvider, useAuth } from '@wow/auth';
 import { WowQueryProvider, useWowSupabaseClient } from '@wow/api';
 
-// Keep the splash screen visible until fonts are ready.
+// Keep the splash screen visible until fonts and the initial auth scope are ready.
 void SplashScreen.preventAutoHideAsync();
 
 // Enable RTL layout for React Native.
@@ -35,12 +35,6 @@ if (!publishableKey) {
 
 export default function RootLayout() {
   const [loaded, error] = useFonts(wowFonts);
-
-  useEffect(() => {
-    if (loaded || error) {
-      void SplashScreen.hideAsync();
-    }
-  }, [loaded, error]);
 
   if (!loaded && !error) {
     return null;
@@ -84,6 +78,9 @@ function AppQueryProvider({ children }: PropsWithChildren) {
   const sessionScopeKey = isLoaded && isSignedIn && userId && sessionId
     ? JSON.stringify([userId, sessionId])
     : null;
+  // Clerk may report a signed-in user before all session identifiers settle.
+  // Never mount the navigator under an intermediate guest cache in that case.
+  const isAuthReady = Boolean(isLoaded && (!isSignedIn || sessionScopeKey));
   const getClient = useWowSupabaseClient({
     url: process.env.EXPO_PUBLIC_SUPABASE_URL,
     publishableKey: process.env.EXPO_PUBLIC_SUPABASE_KEY,
@@ -91,8 +88,13 @@ function AppQueryProvider({ children }: PropsWithChildren) {
     sessionScopeKey,
   });
 
+  useEffect(() => {
+    if (isAuthReady) void SplashScreen.hideAsync();
+  }, [isAuthReady]);
+
   return <WowQueryProvider getClient={getClient} userId={userId ?? null}
-    sessionScopeKey={sessionScopeKey} isAuthReady={isLoaded}>
+    sessionScopeKey={sessionScopeKey} isAuthReady={isAuthReady}
+    deferChildrenUntilAuthReady>
     {children}
   </WowQueryProvider>;
 }

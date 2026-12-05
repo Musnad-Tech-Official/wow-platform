@@ -259,6 +259,23 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     const published = await rpcResult('guest', 'wow_public_get_offer', { p_offer_id: fixtures.publishedOfferId });
     assert.ok(published.ok && published.data?.id === fixtures.publishedOfferId && published.data.title && published.data.business_id === fixtures.bizA, 'Published QA offer not visible in public discovery');
 
+    // Check the signed detail and administrative queue before UI reads.
+    // Never log actual response bodies, fixture names or subjects.
+    phase = 'signed complaint detail preflight';
+    const complaint = await rpcResult('owner', 'wow_merchant_get_complaint', { p_complaint_id: fixtures.openComplaintId });
+    assert.ok(complaint.ok && complaint.data?.id === fixtures.openComplaintId &&
+      complaint.data.offer_id === fixtures.publishedOfferId && complaint.data.offer_title === published.data.title,
+      'Signed complaint detail fixture mismatch');
+    console.log('PASS: signed complaint detail preflight');
+    phase = 'signed admin verification preflight';
+    const adminRole = await rpcResult('admReviewer', 'wow_admin_get_effective_role', {});
+    const adminQueue = await rpcResult('admReviewer', 'wow_admin_list_business_verifications',
+      { p_status: 'submitted', p_limit: 25, p_offset: 0 });
+    assert.ok(adminRole.ok && adminRole.data === 'reviewer' && adminQueue.ok && Array.isArray(adminQueue.data) &&
+      adminQueue.data.some(x => x.id === fixtures.pendingVerificationId),
+      'Signed admin role or verification fixture mismatch');
+    console.log('PASS: signed admin verification preflight');
+
     // Each signed read-only app journey is independent. Capture all available
     // evidence in one protected run, without performing writes if any UI fails.
     const uiFailures = [];
@@ -295,8 +312,35 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     });
     await verifyUi('Admin', sessions.admReviewer.context, async adminUi => {
       await adminUi.setViewportSize({ width: 1440, height: 900 });
-      await adminUi.goto(`${origins.admin}/verifications`, { waitUntil: 'domcontentloaded' });
-      await adminUi.getByText('الأنشطة والفروع وطلبات المراجعة', { exact: false }).first().waitFor({ timeout: 30000 });
+      const heading = adminUi.getByText('الأنشطة والفروع وطلبات المراجعة', { exact: true }).first();
+      try {
+        phase = 'Admin SPA: verification navigation';
+        const response = await adminUi.goto(`${origins.admin}/verifications`, { waitUntil: 'domcontentloaded' });
+        assert.equal(response?.status(), 200);
+        phase = 'Admin SPA: verification heading';
+        await heading.waitFor({ timeout: 30000 });
+        assert.equal(new URL(adminUi.url()).pathname, '/verifications');
+        phase = 'Admin SPA: signed verification record';
+        await adminUi.getByText('معرّف الطلب: ' + fixtures.pendingVerificationId, { exact: true }).first().waitFor({ timeout: 30000 });
+      } catch {
+        const flags = {};
+        for (const [key,label] of Object.entries({
+          heading: 'الأنشطة والفروع وطلبات المراجعة',
+          dashboard: 'لوحة العمليات',
+          login: 'تسجيل الدخول عبر موفر الهوية المعتمد (Google)',
+          denied: 'غير مصرّح بالدخول إلى مساحة الإدارة',
+          loading: 'جارٍ التحقق من الصلاحيات الإدارية على الخادم...',
+          accessError: 'تعذر تأكيد الصلاحية الإدارية',
+          queryError: 'تعذر تحميل طلبات التأهيل',
+        })) flags[key] = await adminUi.getByText(label, { exact: true }).first().isVisible().catch(() => false);
+        let route = 'unavailable';
+        try {
+          const url = new URL(adminUi.url());
+          route = url.origin !== origins.admin ? 'other-origin' : ['/', '/verifications', '/sign-in'].includes(url.pathname) ? url.pathname : 'other-route';
+        } catch { /* No raw URL or identifier in diagnostic. */ }
+        console.log('FAIL: Admin SPA diagnostic ' + JSON.stringify({ phase, route, flags }));
+        throw Error('Signed admin verification UI failed');
+      }
     });
     if (uiFailures.length) {
       phase = uiFailures[0];
