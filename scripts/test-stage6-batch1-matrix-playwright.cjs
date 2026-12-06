@@ -16,6 +16,7 @@ const {
 } = require('./lib/stage6-batch1-extended.cjs');
 const { registerQASession, cleanupQASessions } = require('./lib/stage6-qa-session-lifecycle.cjs');
 const { merchantJourney } = require('./lib/stage6-merchant-journey.cjs');
+const { verifyCustomerDiscovery, verifyCustomerFavorites, verifyFavoritesBrowser } = require('./lib/stage6-customer-acceptance.cjs');
 
 const SUPABASE_ORIGIN = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
 const { REQUIRED_ROLES, loadExtendedConfig } = require('./lib/stage6-extended-config.cjs');
@@ -347,6 +348,42 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
       throw Error('Signed read-only UI checks failed');
     }
     console.log('PASS: Batch 1 authenticated Customer, Merchant multi-business, and Admin SPA checks.');
+
+    phase = 'Customer discovery: preflight';
+    if (published.data.business?.name !== a.name) throw Error('Public fixture name mismatch');
+    const discovery = await verifyCustomerDiscovery({
+      fixtures, published: published.data, rpcResult,
+      setPhase: value => { phase = value; },
+    });
+    console.log('PASS: Customer public discovery checks=' + discovery.passed);
+
+    // Unfiltered owner-scoped reads: RLS must enforce isolation, not a user filter.
+    const readSaved = async (actor, kind) => {
+      if (!['custA', 'custB'].includes(actor) || !['offer', 'business'].includes(kind)) {
+        throw Error('Invalid QA favorite read scope');
+      }
+      const table = kind === 'offer' ? 'saved_offers' : 'saved_businesses';
+      const url = new URL('/rest/v1/' + table, supabase);
+      url.searchParams.set('select', 'id,user_id,' + kind + '_id,created_at');
+      url.searchParams.set('limit', '2');
+      const res = await fetch(url, {
+        method: 'GET', redirect: 'error', cache: 'no-store',
+        headers: { apikey: publicKey, Authorization: 'Bearer ' + (await sessions[actor].tokenProvider()) },
+        signal: AbortSignal.timeout(18000),
+      });
+      const data = await res.json().catch(() => null);
+      return { ok: res.ok, status: res.status, data };
+    };
+    phase = 'Customer favorites: preflight';
+    const favorites = await verifyCustomerFavorites({
+      fixtures, roles, rpcResult, readSaved,
+      verifyPage: (actor, populated) => verifyFavoritesBrowser({
+        context: sessions[actor].context, origin: origins.customer,
+        names: { offer: published.data.title, business: a.name }, populated,
+      }),
+      setPhase: value => { phase = value; },
+    });
+    console.log('PASS: Customer favorites checks=' + favorites.passed + '; cleanup verified');
 
     phase = 'Storage';
     // 1. Positive + negative + expiry Storage verification across all 4 writable buckets + reserved bucket.
