@@ -409,3 +409,5 @@ test('Merchant detail title assertion is strict and scoped, rejecting absent, hi
   await assert.rejects(assertComplaintTitle(page, 'expected exact title'), /detail title visible/);
   assert.deepEqual(calls, Array.from({length:4}, () => ({state:'visible',timeout:30000})));
 });
+
+require('./test-stage6-customer-acceptance-harness.cjs');
