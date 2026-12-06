@@ -12,7 +12,6 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const {
   verifyExtendedWritableStorage,
-  verifyExtendedRoleAndWorkflowMatrix,
 } = require('./lib/stage6-batch1-extended.cjs');
 const { registerQASession, cleanupQASessions } = require('./lib/stage6-qa-session-lifecycle.cjs');
 const { merchantJourney } = require('./lib/stage6-merchant-journey.cjs');
@@ -20,6 +19,7 @@ const { verifyCustomerDiscovery, verifyCustomerFavorites, verifyFavoritesBrowser
 
 const SUPABASE_ORIGIN = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
 const { REQUIRED_ROLES, loadExtendedConfig } = require('./lib/stage6-extended-config.cjs');
+const { readExtendedScope, runObservedRpcMatrix } = require('./lib/stage6-rpc-focus.cjs');
 
 const pk = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const supabase = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -57,7 +57,18 @@ const mime = {
   '.ico': 'image/x-icon',
 };
 
-function createSpaServer(exportDir, authHtml) {
+function createSpaServer(exportDir, authHtml, authOnly = false) {
+  // The RPC-only mode serves just the existing pinned Clerk auth harness,
+  // never app files or a new authentication mechanism.
+  if (authOnly) return http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/__wow_e2e_auth') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(authHtml);
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
   const root = path.resolve(exportDir);
   if (!fs.existsSync(path.join(root, 'index.html'))) {
     throw Error(`Missing Expo web export at ${root}`);
@@ -167,6 +178,8 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     throw Error('Protected configuration rejected');
   }
   const { roles, fixtures, probeNamespace } = config;
+  const rpcOnly = readExtendedScope(process.env) === 'rpc';
+  console.log('Acceptance scope: ' + (rpcOnly ? 'rpc-only' : 'full'));
   console.log('PASS: protected configuration shape');
   phase = 'local web servers';
   const authHtml =
@@ -174,9 +187,9 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     `<script async crossorigin="anonymous" data-clerk-publishable-key="${pk}" src="https://${clerkDomain}/npm/@clerk/clerk-js@6.40.1/dist/clerk.browser.js"></script>` +
     '</body></html>';
 
-  const merchantServer = createSpaServer(process.env.WOW_MERCHANT_WEB_EXPORT_DIR || '', authHtml);
-  const customerServer = createSpaServer(process.env.WOW_CUSTOMER_WEB_EXPORT_DIR || '', authHtml);
-  const adminServer = createSpaServer(process.env.WOW_ADMIN_WEB_EXPORT_DIR || '', authHtml);
+  const merchantServer = createSpaServer(process.env.WOW_MERCHANT_WEB_EXPORT_DIR || '', authHtml, rpcOnly);
+  const customerServer = createSpaServer(process.env.WOW_CUSTOMER_WEB_EXPORT_DIR || '', authHtml, rpcOnly);
+  const adminServer = createSpaServer(process.env.WOW_ADMIN_WEB_EXPORT_DIR || '', authHtml, rpcOnly);
 
   const listen = (srv) => new Promise((resolve, reject) => srv.listen(0, '127.0.0.1', (e) => (e ? reject(e) : resolve())));
   await Promise.all([listen(merchantServer), listen(customerServer), listen(adminServer)]);
@@ -276,6 +289,19 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
       adminQueue.data.some(x => x.id === fixtures.pendingVerificationId),
       'Signed admin role or verification fixture mismatch');
     console.log('PASS: signed admin verification preflight');
+
+    const runRpcMatrix = async () => {
+      phase = 'RPC matrix';
+      const matrixRes = await runObservedRpcMatrix({
+        fixtures, roles, rpcResult, setPhase: value => { phase = value; },
+        log: message => console.log(message),
+      });
+      console.log('PASS: Batch 1 RPC role/workflow groups=' + matrixRes.passed.join(','));
+    };
+    if (rpcOnly) {
+      await runRpcMatrix();
+      return;
+    }
 
     // Each signed read-only app journey is independent. Capture all available
     // evidence in one protected run, without performing writes if any UI fails.
@@ -400,10 +426,8 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     });
     console.log(`PASS: Batch 1 Storage 4-writable-buckets + reserved checks=${storageRes.totalChecks}`);
 
-    phase = 'RPC matrix';
-    // 2. Full 12-role RPC authorization, conflict-of-interest, pause, and privacy matrix.
-    const matrixRes = await verifyExtendedRoleAndWorkflowMatrix({ fixtures, rpcResult });
-    console.log(`PASS: Batch 1 RPC role/workflow groups=${matrixRes.passed.join(',')}`);
+    // 2. Full 12-role RPC authorization matrix, with exact window pre/post checks.
+    await runRpcMatrix();
 
 
   } finally {
