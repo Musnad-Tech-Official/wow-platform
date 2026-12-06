@@ -100,7 +100,7 @@ const protectedCIPolicies = [
       "WOW_EXTENDED_FIXTURES_JSON",
       "WOW_EXTENDED_ROLES_JSON"
     ],
-    "sha256": "a99b0ed3f266061027fedbe4b2eaec2d3c296253769ff150255fd28ff965eb4b"
+    "sha256": "17a3f68b84aea45dbc6a730bd7fafec1abb6e82ed6371415e42e05c7cc3da40b"
   }
 ];
 const hashCIBlock = text => require('node:crypto').createHash('sha256').update(text,'utf8').digest('hex');
@@ -130,6 +130,8 @@ function assertProtectedCI(ci, hash, policies){
  check(!/supabase db push|service_role|deploy:|\bpull_request_target\b/i.test(ci),"Forbidden privileged workflow operation or trigger");
  check(/^  pull_request:\n    branches: \[main\]$/m.test(ci),"Missing main PR gate");
  check(/^  push:\n    branches: \[main\]$/m.test(ci),"Missing main push gate");
+ const scopeInput="      extended_rpc_only:\n        description: 'Limit separately authorized extended Batch 1 run to signed RPC checks (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: false";
+ check(ci.includes("  workflow_dispatch:\n    inputs:\n") && ci.split(scopeInput).length===2 && lines.filter(l=>l.trim()==="extended_rpc_only:").length===1 && ci.indexOf(scopeInput)<ci.indexOf("\npermissions:"),"RPC-only scope must be a single explicit default-false manual input");
  const secretLines=new Set();
  for(const policy of policies){
   const job=jobs.get(policy.id);
@@ -172,6 +174,10 @@ function protectedCIMutations(ci){
   ["missing protected job",ci.replace("  stage6-batch1-extended:\n","  changed-job:\n")],
   ["altered dispatch guard",ci.replace("inputs.run_extended_batch1 == true","inputs.run_extended_batch1 == true || true")],
   ["wrong environment",ci.replace("    environment: wow-merchant-e2e","    environment: unprotected")],
+  ["RPC scope default enabled",ci.replace("      extended_rpc_only:\n        description: 'Limit separately authorized extended Batch 1 run to signed RPC checks (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: false","      extended_rpc_only:\n        description: 'Limit separately authorized extended Batch 1 run to signed RPC checks (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: true")],
+  ["RPC scope forced",ci.replace("      WOW_EXTENDED_SCOPE: "+ "$"+"{{ inputs.extended_rpc_only && 'rpc' || 'full' }}","      WOW_EXTENDED_SCOPE: rpc")],
+  ["RPC scope skips exports in full mode",ci.replace("        if: inputs.extended_rpc_only != true","        if: inputs.extended_rpc_only == true")],
+  ["RPC-only input bypasses original authorization",ci.replace("inputs.run_extended_batch1 == true","inputs.extended_rpc_only == true")],
   ["excess permissions",alterProtected("    permissions:\n      contents: read","    permissions:\n      contents: write")],
   ["extra protected secret",ci.replace("          WOW_EXTENDED_ROLES_JSON:",`          EXTRA: ${secret}\n          WOW_EXTENDED_ROLES_JSON:`)],
   ["moved secret out of protected step",ci.replace("        env:\n          WOW_EXTENDED_ROLES_JSON:","      - name: Unexpected step\n        env:\n          WOW_EXTENDED_ROLES_JSON:")],
