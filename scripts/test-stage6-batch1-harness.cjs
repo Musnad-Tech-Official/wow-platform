@@ -25,7 +25,11 @@ test('Stage 6 Batch 1 extended Playwright runner parses cleanly without hardcode
   const src = fs.readFileSync(runnerPath, 'utf8');
   assert.match(src, /getToken\(\{ skipCache: true \}\)/);
   assert.match(src, /verifyExtendedWritableStorage/);
-  assert.match(src, /verifyExtendedRoleAndWorkflowMatrix/);
+  // Follow the actual delegation rather than merely searching the top-level runner.
+  assert.match(src, /await runObservedRpcMatrix\(\{/);
+  const focused = fs.readFileSync(path.resolve(__dirname, 'lib/stage6-rpc-focus.cjs'), 'utf8');
+  assert.match(focused, /await verifyExtendedRoleAndWorkflowMatrix\(\{/);
+  assert.match(focused, /require\('\.\/stage6-batch1-extended\.cjs'\)/);
   assert.match(src, /await registerQASession\(\{ sessionList, context,/);
   assert.match(src, /await cleanupQASessions\(sessionList, \(page\) => endSession\(page\)\)/);
   assert.match(src, /if \(cleanupFailed\) \{/);
@@ -411,3 +415,5 @@ test('Merchant detail title assertion is strict and scoped, rejecting absent, hi
 });
 
 require('./test-stage6-customer-acceptance-harness.cjs');
+
+require('./test-stage6-rpc-focus-harness.cjs');
