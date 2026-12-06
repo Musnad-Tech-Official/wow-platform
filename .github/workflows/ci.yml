@@ -237,6 +237,7 @@ jobs:
       contents: read
     env:
       CI: 'true'
+      WOW_EXTENDED_SCOPE: ${{ inputs.extended_rpc_only && 'rpc' || 'full' }}
       EXPO_NO_TELEMETRY: '1'
       EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_cG9saXNoZWQtYmFzaWxpc2stNzExNC5jbGVyay5hY2NvdW50cy5kZXYk
       EXPO_PUBLIC_SUPABASE_URL: https://jfqmdnffqwkqevdhmtfi.supabase.co
@@ -263,7 +264,6 @@ jobs:
           done
       - name: Execute approved synthetic fixture acceptance
         env:
-          WOW_EXTENDED_SCOPE: ${{ inputs.extended_rpc_only && 'rpc' || 'full' }}
           WOW_EXTENDED_ROLES_JSON: ${{ secrets.WOW_EXTENDED_ROLES_JSON }}
           WOW_EXTENDED_FIXTURES_JSON: ${{ secrets.WOW_EXTENDED_FIXTURES_JSON }}
           WOW_E2E_TEST_OTP: ${{ secrets.WOW_E2E_TEST_OTP }}
