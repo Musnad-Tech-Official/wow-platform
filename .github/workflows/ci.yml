@@ -17,6 +17,11 @@ on:
         required: false
         type: boolean
         default: false
+      extended_rpc_only:
+        description: 'Limit separately authorized extended Batch 1 run to signed RPC checks (requires run_extended_batch1)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -251,12 +256,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - name: Export three production-like web applications
+        if: inputs.extended_rpc_only != true
         run: |
           for app in customer merchant admin; do
             pnpm --filter "$app" exec expo export -p web --output-dir "$RUNNER_TEMP/wow-$app-extended"
           done
       - name: Execute approved synthetic fixture acceptance
         env:
+          WOW_EXTENDED_SCOPE: ${{ inputs.extended_rpc_only && 'rpc' || 'full' }}
           WOW_EXTENDED_ROLES_JSON: ${{ secrets.WOW_EXTENDED_ROLES_JSON }}
           WOW_EXTENDED_FIXTURES_JSON: ${{ secrets.WOW_EXTENDED_FIXTURES_JSON }}
           WOW_E2E_TEST_OTP: ${{ secrets.WOW_E2E_TEST_OTP }}
