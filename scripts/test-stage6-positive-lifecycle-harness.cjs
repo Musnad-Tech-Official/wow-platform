@@ -58,7 +58,7 @@ function model(){
   if(o.bytes){assert.equal(a,'owner');assert.equal(files.has(key),false);files.set(key,o.bytes);return response(o.bytes);}
   if(key.startsWith('authenticated/'))return response(files.get(key.slice(14)));
   if(key.startsWith('sign/')){
-   if(a==='custA')return {ok:false,status:403};
+   if(a==='custA')return {ok:false,status:403,json:async()=>({error:'AccessDenied'})};
    return {ok:true,status:200,json:async()=>({signedURL:'/object/'+key+'?token=PRIVATE_SENTINEL'})};
   }
   throw Error('unknown storage operation');
