@@ -32,7 +32,7 @@ function model(){
     return ok(a==='admViewer'?{id:ids.verification,evidence_refs:[],evidence_count:1}:state.verification);
    case 'wow_admin_decide_business_verification_checked':
     if(a==='admViewer')return err(403,'42501');
-    if(p.p_expected_submission_id!==ids.submission)return err(409,'40001');
+    if(p.p_expected_submission_id!==ids.submission)return err(409,'PT409');
     state.business.status='approved';return ok(ids.verification);
    case 'wow_admin_set_business_categories':return ok(ids.business);
    case 'wow_submit_profile_revision':state.logo=p.p_patch.logo_url;return ok(ids.revision);
@@ -110,3 +110,10 @@ test('synthetic proof is marked, one page, valid xref position',()=>{
  const pdf=syntheticPdf().toString('ascii'),offset=Number(pdf.match(/startxref\n(\d+)/)[1]);
  assert.ok(pdf.startsWith('%PDF-1.4'));assert.ok(pdf.includes('/Count 1'));assert.ok(pdf.includes('WOW QA ONLY'));assert.equal(pdf.slice(offset,offset+4),'xref');
 });
+
+for(const [status,code] of [[409,'40001'],[400,'PT409']]){
+ test('stale response requires explicit PT409/HTTP 409; rejects '+status+'/'+code,async()=>{
+  const m=model(),rpcResult=async(a,f,p)=>f==='wow_admin_decide_business_verification_checked'&&a==='admReviewer'&&p.p_expected_submission_id!==ids.submission?err(status,code):m.rpcResult(a,f,p);
+  await assert.rejects(runObservedLifecycle({...m.args,rpcResult}),/initial-review failed/);assert.equal(m.state.paused,true);assert.equal(m.state.trial,false);
+ });
+}
