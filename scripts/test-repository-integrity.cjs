@@ -100,7 +100,7 @@ const protectedCIPolicies = [
       "WOW_EXTENDED_FIXTURES_JSON",
       "WOW_EXTENDED_ROLES_JSON"
     ],
-    "sha256": "a3b9c36e0c130a55238ef61f8073db83465db8aab873ab4d24cb150d784424dd"
+    "sha256": "1e6d6e5d7579edb7753b1f32a5e4191a4ef64186375d388b3da9ec78c3e13a11"
   }
 ];
 const hashCIBlock = text => require('node:crypto').createHash('sha256').update(text,'utf8').digest('hex');
@@ -134,6 +134,8 @@ function assertProtectedCI(ci, hash, policies){
  check(ci.includes("  workflow_dispatch:\n    inputs:\n") && ci.split(scopeInput).length===2 && lines.filter(l=>l.trim()==="extended_rpc_only:").length===1 && ci.indexOf(scopeInput)<ci.indexOf("\npermissions:"),"RPC-only scope must be a single explicit default-false manual input");
  const privacyInput="      extended_privacy_only:\n        description: 'Run only signed privacy acceptance (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: false";
  check(ci.split(privacyInput).length===2 && lines.filter(l=>l.trim()==="extended_privacy_only:").length===1 && ci.indexOf(privacyInput)<ci.indexOf("\npermissions:"),"Privacy scope must be a single explicit default-false manual input");
+ const lifecycleInput="      extended_lifecycle_only:\n        description: 'Run isolated signed positive lifecycle and fresh uploads (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: false";
+ check(ci.split(lifecycleInput).length===2 && lines.filter(l=>l.trim()==="extended_lifecycle_only:").length===1 && ci.indexOf(lifecycleInput)<ci.indexOf("\npermissions:"),"Lifecycle scope must be a single explicit default-false manual input");
  const secretLines=new Set();
  for(const policy of policies){
   const job=jobs.get(policy.id);
@@ -177,12 +179,15 @@ function protectedCIMutations(ci){
   ["altered dispatch guard",ci.replace("inputs.run_extended_batch1 == true","inputs.run_extended_batch1 == true || true")],
   ["wrong environment",ci.replace("    environment: wow-merchant-e2e","    environment: unprotected")],
   ["RPC scope default enabled",ci.replace("      extended_rpc_only:\n        description: 'Limit separately authorized extended Batch 1 run to signed RPC checks (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: false","      extended_rpc_only:\n        description: 'Limit separately authorized extended Batch 1 run to signed RPC checks (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: true")],
-  ["RPC scope forced",ci.replace("      WOW_EXTENDED_SCOPE: ${{ inputs.extended_rpc_only && inputs.extended_privacy_only && 'invalid' || inputs.extended_privacy_only && 'privacy' || inputs.extended_rpc_only && 'rpc' || 'full' }}","      WOW_EXTENDED_SCOPE: rpc")],
+  ["RPC scope forced",ci.replace("      WOW_EXTENDED_SCOPE: ${{ ((inputs.extended_rpc_only && inputs.extended_privacy_only) || (inputs.extended_rpc_only && inputs.extended_lifecycle_only) || (inputs.extended_privacy_only && inputs.extended_lifecycle_only)) && 'invalid' || inputs.extended_lifecycle_only && 'lifecycle' || inputs.extended_privacy_only && 'privacy' || inputs.extended_rpc_only && 'rpc' || 'full' }}","      WOW_EXTENDED_SCOPE: rpc")],
+  ["lifecycle scope default enabled",ci.replace("      extended_lifecycle_only:\n        description: 'Run isolated signed positive lifecycle and fresh uploads (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: false","      extended_lifecycle_only:\n        description: 'Run isolated signed positive lifecycle and fresh uploads (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: true")],
+  ["lifecycle scope bypasses authorization",ci.replace("inputs.run_extended_batch1 == true","inputs.extended_lifecycle_only == true")],
   ["privacy scope default enabled",ci.replace("      extended_privacy_only:\n        description: 'Run only signed privacy acceptance (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: false","      extended_privacy_only:\n        description: 'Run only signed privacy acceptance (requires run_extended_batch1)'\n        required: false\n        type: boolean\n        default: true")],
   ["privacy input bypasses authorization",ci.replace("inputs.run_extended_batch1 == true","inputs.extended_privacy_only == true")],
-  ["conflicting scopes allowed",ci.replace("inputs.extended_rpc_only && inputs.extended_privacy_only && 'invalid' || ","")],
-  ["RPC scope skips exports in full mode",ci.replace("        if: inputs.extended_rpc_only != true && inputs.extended_privacy_only != true","        if: inputs.extended_rpc_only == true")],
-  ["privacy scope export guard lost",ci.replace("        if: inputs.extended_rpc_only != true && inputs.extended_privacy_only != true","        if: inputs.extended_rpc_only != true")],
+  ["conflicting scopes allowed",ci.replace("((inputs.extended_rpc_only && inputs.extended_privacy_only) || (inputs.extended_rpc_only && inputs.extended_lifecycle_only) || (inputs.extended_privacy_only && inputs.extended_lifecycle_only)) && 'invalid' || ","")],
+  ["RPC scope skips exports in full mode",ci.replace("        if: inputs.extended_rpc_only != true && inputs.extended_privacy_only != true && inputs.extended_lifecycle_only != true","        if: inputs.extended_rpc_only == true")],
+  ["privacy scope export guard lost",ci.replace("        if: inputs.extended_rpc_only != true && inputs.extended_privacy_only != true && inputs.extended_lifecycle_only != true","        if: inputs.extended_rpc_only != true && inputs.extended_lifecycle_only != true")],
+  ["lifecycle scope export guard lost",ci.replace("        if: inputs.extended_rpc_only != true && inputs.extended_privacy_only != true && inputs.extended_lifecycle_only != true","        if: inputs.extended_rpc_only != true && inputs.extended_privacy_only != true")],
   ["RPC-only input bypasses original authorization",ci.replace("inputs.run_extended_batch1 == true","inputs.extended_rpc_only == true")],
   ["excess permissions",alterProtected("    permissions:\n      contents: read","    permissions:\n      contents: write")],
   ["extra protected secret",ci.replace("          WOW_EXTENDED_ROLES_JSON:",`          EXTRA: ${secret}\n          WOW_EXTENDED_ROLES_JSON:`)],
