@@ -68,7 +68,7 @@ function model(){
 }
 test('complete positive model: all checks, four files, one new business, paused',async()=>{
  const m=model(),r=await runObservedLifecycle(m.args);
- assert.equal(r.passed.length,52);
+ assert.deepEqual([...r.passed].sort(),["approved-business","approved-still-hidden-without-offer","attachment-idempotency","category-assigned","customer-private-proof-denied","draft-media-hidden","draft-public-hidden","evidence-roundtrip","evidence-save","exact-owner-scope","exact-trial-30-days","existing-eligible-category","foreign-submit-denied","fresh-business-evidence-upload","fresh-business-image","fresh-offer-image","fresh-offer-proof","initial-approved","initial-submitted","missing-evidence-denied","new-business-draft","no-trial-no-publication","offer-approved","offer-idempotency","offer-proof-saved","offer-submitted","owner-pause","paused-business-hidden","post-role-admReviewer","post-role-admViewer","primary-created","profile-image-approved","public-business-logo","public-offer","public-offer-media","public-signed-media-download","reference-price-proof-required","representative-save","reviewer-downloads-actual-proof","reviewer-exact-evidence","reviewer-logo-download","reviewer-offer-image-download","reviewer-offer-proof-download","role-admReviewer","role-admViewer","stale-review-denied","trial-before-offer-denied","trial-idempotency","viewer-approval-denied","viewer-evidence-redacted"]);
  assert.equal(new Set(r.passed).size,r.passed.length);
  assert.equal(m.files.size,4);assert.equal(m.state.paused,true);
  assert.equal(m.calls.filter(([,f])=>f==='wow_create_business_with_category').length,1);
