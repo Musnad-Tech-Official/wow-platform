@@ -1,6 +1,6 @@
 import React from 'react';
 import { View } from 'react-native';
-import Svg, { Circle } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { AppText } from '@wow/ui';
 import { useTheme } from '@wow/theme';
 
@@ -30,15 +30,19 @@ export function SparklineTrend({ values, color = '#D97706' }: { values?: number[
 export function DonutProportion({ percentage = 0, color = '#D97706' }: { percentage?: number; color?: string }) {
   const { resolvedTheme } = useTheme();
   const safePct = Math.min(100, Math.max(0, Number.isFinite(percentage) ? percentage : 0));
-  const circumference = 2 * Math.PI * 26;
+  // Explicit arc geometry avoids transform-origin differences on native and web.
+  const angle = safePct * 2 * Math.PI / 100;
+  const arc = `M 32 6 A 26 26 0 ${safePct > 50 ? 1 : 0} 1 ${32 + 26 * Math.sin(angle)} ${32 - 26 * Math.cos(angle)}`;
   return (
     <View className="w-16 h-16 self-center items-center justify-center my-1">
       <Svg width={64} height={64} viewBox="0 0 64 64">
         <Circle cx={32} cy={32} r={26} stroke={resolvedTheme === 'dark' ? '#3F3F46' : '#E2E8F0'}
           strokeWidth={6} fill="none" />
-        <Circle cx={32} cy={32} r={26} stroke={color} strokeWidth={6} fill="none"
-          strokeDasharray={`${(safePct / 100) * circumference} ${circumference}`}
-          strokeLinecap="round" rotation={-90} origin="32,32" />
+        {safePct === 100 ? (
+          <Circle cx={32} cy={32} r={26} stroke={color} strokeWidth={6} fill="none" />
+        ) : safePct > 0 ? (
+          <Path d={arc} stroke={color} strokeWidth={6} fill="none" strokeLinecap="round" />
+        ) : null}
       </Svg>
       <View className="absolute inset-0 items-center justify-center">
         <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color }}>
