@@ -32,11 +32,11 @@ BEGIN
  d:=public.wow_admin_get_business_verification(v);
  IF d->'evidence_refs' IS DISTINCT FROM refs THEN RAISE EXCEPTION 'Reviewer evidence missing'; END IF;
  INSERT INTO stage5c_cases VALUES('reviewer-current-evidence');
- BEGIN PERFORM public.wow_admin_decide_business_verification(v,'approved',NULL); RAISE EXCEPTION 'legacy approval bypass'; EXCEPTION WHEN serialization_failure THEN NULL; END;
+ BEGIN PERFORM public.wow_admin_decide_business_verification(v,'approved',NULL); RAISE EXCEPTION 'legacy approval bypass'; EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL; END;
  INSERT INTO stage5c_cases VALUES('legacy-approval-denied');
- BEGIN PERFORM public.wow_admin_decide_business_verification_checked(v,'approved',NULL,oldsub,refs); RAISE EXCEPTION 'stale submission approved'; EXCEPTION WHEN serialization_failure THEN NULL; END;
+ BEGIN PERFORM public.wow_admin_decide_business_verification_checked(v,'approved',NULL,oldsub,refs); RAISE EXCEPTION 'stale submission approved'; EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL; END;
  INSERT INTO stage5c_cases VALUES('stale-submission-denied');
- BEGIN PERFORM public.wow_admin_decide_business_verification_checked(v,'approved',NULL,sub,jsonb_build_array(k)); RAISE EXCEPTION 'stale evidence approved'; EXCEPTION WHEN serialization_failure THEN NULL; END;
+ BEGIN PERFORM public.wow_admin_decide_business_verification_checked(v,'approved',NULL,sub,jsonb_build_array(k)); RAISE EXCEPTION 'stale evidence approved'; EXCEPTION WHEN SQLSTATE 'PT409' THEN NULL; END;
  INSERT INTO stage5c_cases VALUES('changed-evidence-denied');
  IF public.wow_admin_decide_business_verification_checked(v,'approved',NULL,sub,refs) IS DISTINCT FROM v THEN RAISE EXCEPTION 'checked approval failed'; END IF;
  IF (SELECT status FROM public.businesses WHERE id=b)<>'approved' THEN RAISE EXCEPTION 'approval not persisted'; END IF;
