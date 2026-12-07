@@ -52,7 +52,7 @@ async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcRe
  const businessGet=()=>call('guest','wow_public_get_business',{p_business_id:businessId});
  const getScope=actor=>call(actor,'wow_merchant_list_accessible_businesses',{});
  const mediaGet=id=>call('guest','wow_public_get_offer_media',{p_offer_id:id});
- const publicHidden=async id=>hidden(await offerGet(id))&&hidden(await businessGet())&&same((await mediaGet(id)).data,[]);
+ const publicHidden=async id=>{const media=await mediaGet(id);return hidden(await offerGet(id))&&hidden(await businessGet())&&ok(media)&&same(media.data,[]);};
  try{
   if(project!==PROJECT||!/^\d{1,24}:\d{1,8}$/.test(probeNamespace||'')||actors.some(k=>!/^user_[A-Za-z0-9]+$/.test(roles?.[k]?.userId||''))||new Set(actors.map(k=>roles[k].userId)).size!==actors.length||![fixtures?.bizA,fixtures?.bizASecond,fixtures?.bizB].every(x=>UUID.test(x||''))||new Set([fixtures.bizA,fixtures.bizASecond,fixtures.bizB]).size!==3)throw Error('Scope invalid');
   mark('role-window');
@@ -123,11 +123,14 @@ async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcRe
   const media=mustId(await call('owner','wow_attach_offer_media',mediaArgs));
   check('attachment-idempotency',mustId(await call('owner','wow_attach_offer_media',mediaArgs))===media);
   check('offer-proof-saved',(await call('owner','wow_save_offer_evidence_draft',{p_offer_id:offer,p_documents:[doc(offerProof)]})).data===true);
-  check('draft-media-hidden',same((await mediaGet(offer)).data,[]));
+  const hiddenMedia=await mediaGet(offer);
+  check('draft-media-hidden',ok(hiddenMedia)&&same(hiddenMedia.data,[]));
   mark('offer-review');
   check('offer-submitted',mustId(await call('owner','wow_submit_offer',{p_offer_id:offer}))===version);
   check('reviewer-offer-image-download',await readSigned('admReviewer','wow-offer-media',image,PNG));
   check('reviewer-offer-proof-download',await readSigned('admReviewer','wow-verification-evidence',offerProof,proof));
+  const privateSign=await requestStorage('custA',storageBase+'sign/wow-verification-evidence/'+offerProof,{method:'POST',json:{expiresIn:30}});
+  check('customer-private-proof-denied',!privateSign.ok&&[400,401,403,404].includes(privateSign.status));
   check('offer-approved',mustId(await call('admReviewer','wow_admin_decide_offer',{p_version_id:version,p_decision:'approved',p_reason:null}))===version);
   check('no-trial-no-publication',await publicHidden(offer));
   mark('trial-publication');
@@ -141,7 +144,8 @@ async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcRe
   check('public-offer-media',ok(images)&&images.data?.length===1&&images.data[0].key===image&&images.data[0].is_cover===true);
   check('public-signed-media-download',await readSigned('guest','wow-offer-media',image,PNG));
   mark('pause-and-postflight');
-  check('owner-pause',(await call('owner','wow_set_business_pause',{p_business_id:businessId,p_pause:true})).data===true);
+  const pause=await call('owner','wow_set_business_pause',{p_business_id:businessId,p_pause:true});
+  check('owner-pause',ok(pause)&&pause.data===true);
   paused=true;
   check('paused-business-hidden',await publicHidden(offer));
   for(const [actor,role] of [['admViewer','viewer'],['admReviewer','reviewer']]){const r=await call(actor,'wow_admin_get_effective_role',{});check('post-role-'+actor,ok(r)&&r.data===role);}
