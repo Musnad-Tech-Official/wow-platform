@@ -4,6 +4,7 @@
 // No DELETE, no service-role key, no existing business mutations.
 const {createHash,randomUUID}=require('node:crypto');
 const {resolveStorageSignedUrl}=require('./resolve-storage-signed-url.cjs');
+const {assertStorageDenied}=require('./stage6-retained-storage.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PNG=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082','hex');
 const PROJECT='https://jfqmdnffqwkqevdhmtfi.supabase.co';
@@ -130,7 +131,8 @@ async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcRe
   check('reviewer-offer-image-download',await readSigned('admReviewer','wow-offer-media',image,PNG));
   check('reviewer-offer-proof-download',await readSigned('admReviewer','wow-verification-evidence',offerProof,proof));
   const privateSign=await requestStorage('custA',storageBase+'sign/wow-verification-evidence/'+offerProof,{method:'POST',json:{expiresIn:30}});
-  check('customer-private-proof-denied',!privateSign.ok&&[400,401,403,404].includes(privateSign.status));
+  await assertStorageDenied(privateSign,'Customer private offer proof');
+  check('customer-private-proof-denied',true);
   check('offer-approved',mustId(await call('admReviewer','wow_admin_decide_offer',{p_version_id:version,p_decision:'approved',p_reason:null}))===version);
   check('no-trial-no-publication',await publicHidden(offer));
   mark('trial-publication');
