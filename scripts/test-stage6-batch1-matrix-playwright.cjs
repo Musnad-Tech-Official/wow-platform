@@ -21,6 +21,7 @@ const SUPABASE_ORIGIN = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
 const { REQUIRED_ROLES, loadExtendedConfig } = require('./lib/stage6-extended-config.cjs');
 const { readExtendedScope, runObservedRpcMatrix } = require('./lib/stage6-rpc-focus.cjs');
 const { runObservedPrivacy } = require('./lib/stage6-privacy-acceptance.cjs');
+const { runObservedLifecycle } = require('./lib/stage6-positive-lifecycle.cjs');
 
 const pk = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const supabase = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -182,7 +183,8 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
   const scope = readExtendedScope(process.env);
   const rpcOnly = scope === 'rpc';
   const privacyOnly = scope === 'privacy';
-  const authOnly = rpcOnly || privacyOnly;
+  const lifecycleOnly = scope === 'lifecycle';
+  const authOnly = rpcOnly || privacyOnly || lifecycleOnly;
   console.log('Acceptance scope: ' + (authOnly ? scope + '-only' : 'full'));
   console.log('PASS: protected configuration shape');
   phase = 'local web servers';
@@ -208,7 +210,7 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
   const sessions = {};
   const sessionList = [];
   try {
-    const sessionRoles = privacyOnly ? ['custA','custB','admViewer','admReviewer','admConflict','userSuspended'] : REQUIRED_ROLES;
+    const sessionRoles = privacyOnly ? ['custA','custB','admViewer','admReviewer','admConflict','userSuspended'] : lifecycleOnly ? ['owner','nonowner','admViewer','admReviewer','custA'] : REQUIRED_ROLES;
     for (const roleKey of sessionRoles) {
       phase = 'sign-in ' + roleKey;
       const { email, userId } = roles[roleKey];
@@ -266,6 +268,15 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
       const result = await runObservedPrivacy({roles, rpcResult, probeNamespace,
         setPhase: value => { phase = value; }, log: message => console.log(message)});
       console.log('PASS: signed privacy checks=' + result.passed.length);
+      return;
+    }
+
+    if (lifecycleOnly) {
+      phase = 'positive lifecycle';
+      const result = await runObservedLifecycle({roles, fixtures, rpcResult, requestStorage, project:supabase, probeNamespace,
+        download: url => fetch(url, {cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)}),
+        setPhase: value => { phase = value; }, log: message => console.log(message)});
+      console.log('PASS: signed positive lifecycle checks=' + result.passed.length);
       return;
     }
 

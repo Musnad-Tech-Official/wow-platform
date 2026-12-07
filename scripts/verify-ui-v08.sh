@@ -27,6 +27,7 @@ node scripts/test-stage4-clerk-redirects.cjs
 node scripts/test-stage6-live-harness.cjs
 node scripts/test-stage6-batch1-harness.cjs
 node scripts/test-stage6-privacy-acceptance-harness.cjs
+node scripts/test-stage6-positive-lifecycle-harness.cjs
 echo '== Workspace type, lint, API and integration checks =='
 pnpm --filter @wow/ui exec tsc --noEmit
 pnpm typecheck
