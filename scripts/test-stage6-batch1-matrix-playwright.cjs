@@ -20,6 +20,7 @@ const { verifyCustomerDiscovery, verifyCustomerFavorites, verifyFavoritesBrowser
 const SUPABASE_ORIGIN = 'https://jfqmdnffqwkqevdhmtfi.supabase.co';
 const { REQUIRED_ROLES, loadExtendedConfig } = require('./lib/stage6-extended-config.cjs');
 const { readExtendedScope, runObservedRpcMatrix } = require('./lib/stage6-rpc-focus.cjs');
+const { runObservedPrivacy } = require('./lib/stage6-privacy-acceptance.cjs');
 
 const pk = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const supabase = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -178,8 +179,11 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     throw Error('Protected configuration rejected');
   }
   const { roles, fixtures, probeNamespace } = config;
-  const rpcOnly = readExtendedScope(process.env) === 'rpc';
-  console.log('Acceptance scope: ' + (rpcOnly ? 'rpc-only' : 'full'));
+  const scope = readExtendedScope(process.env);
+  const rpcOnly = scope === 'rpc';
+  const privacyOnly = scope === 'privacy';
+  const authOnly = rpcOnly || privacyOnly;
+  console.log('Acceptance scope: ' + (authOnly ? scope + '-only' : 'full'));
   console.log('PASS: protected configuration shape');
   phase = 'local web servers';
   const authHtml =
@@ -187,9 +191,9 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
     `<script async crossorigin="anonymous" data-clerk-publishable-key="${pk}" src="https://${clerkDomain}/npm/@clerk/clerk-js@6.40.1/dist/clerk.browser.js"></script>` +
     '</body></html>';
 
-  const merchantServer = createSpaServer(process.env.WOW_MERCHANT_WEB_EXPORT_DIR || '', authHtml, rpcOnly);
-  const customerServer = createSpaServer(process.env.WOW_CUSTOMER_WEB_EXPORT_DIR || '', authHtml, rpcOnly);
-  const adminServer = createSpaServer(process.env.WOW_ADMIN_WEB_EXPORT_DIR || '', authHtml, rpcOnly);
+  const merchantServer = createSpaServer(process.env.WOW_MERCHANT_WEB_EXPORT_DIR || '', authHtml, authOnly);
+  const customerServer = createSpaServer(process.env.WOW_CUSTOMER_WEB_EXPORT_DIR || '', authHtml, authOnly);
+  const adminServer = createSpaServer(process.env.WOW_ADMIN_WEB_EXPORT_DIR || '', authHtml, authOnly);
 
   const listen = (srv) => new Promise((resolve, reject) => srv.listen(0, '127.0.0.1', (e) => (e ? reject(e) : resolve())));
   await Promise.all([listen(merchantServer), listen(customerServer), listen(adminServer)]);
@@ -204,7 +208,8 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
   const sessions = {};
   const sessionList = [];
   try {
-    for (const roleKey of REQUIRED_ROLES) {
+    const sessionRoles = privacyOnly ? ['custA','custB','admViewer','admReviewer','admConflict','userSuspended'] : REQUIRED_ROLES;
+    for (const roleKey of sessionRoles) {
       phase = 'sign-in ' + roleKey;
       const { email, userId } = roles[roleKey];
       const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -255,6 +260,14 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
       const data = await res.json().catch(() => ({}));
       return { ok: res.ok, status: res.status, code: data?.code ?? null, data };
     };
+
+    if (privacyOnly) {
+      phase = 'privacy matrix';
+      const result = await runObservedPrivacy({roles, rpcResult, probeNamespace,
+        setPhase: value => { phase = value; }, log: message => console.log(message)});
+      console.log('PASS: signed privacy checks=' + result.passed.length);
+      return;
+    }
 
     phase = 'signed fixture preflight';
     // Validate actual signed scope and fixture identity before performing any writes.

@@ -23,6 +23,12 @@ on:
         type: boolean
         default: false
 
+      extended_privacy_only:
+        description: 'Run only signed privacy acceptance (requires run_extended_batch1)'
+        required: false
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -237,7 +243,7 @@ jobs:
       contents: read
     env:
       CI: 'true'
-      WOW_EXTENDED_SCOPE: ${{ inputs.extended_rpc_only && 'rpc' || 'full' }}
+      WOW_EXTENDED_SCOPE: ${{ inputs.extended_rpc_only && inputs.extended_privacy_only && 'invalid' || inputs.extended_privacy_only && 'privacy' || inputs.extended_rpc_only && 'rpc' || 'full' }}
       EXPO_NO_TELEMETRY: '1'
       EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_cG9saXNoZWQtYmFzaWxpc2stNzExNC5jbGVyay5hY2NvdW50cy5kZXYk
       EXPO_PUBLIC_SUPABASE_URL: https://jfqmdnffqwkqevdhmtfi.supabase.co
@@ -257,7 +263,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - name: Export three production-like web applications
-        if: inputs.extended_rpc_only != true
+        if: inputs.extended_rpc_only != true && inputs.extended_privacy_only != true
         run: |
           for app in customer merchant admin; do
             pnpm --filter "$app" exec expo export -p web --output-dir "$RUNNER_TEMP/wow-$app-extended"

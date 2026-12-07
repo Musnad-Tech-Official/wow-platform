@@ -18,6 +18,7 @@ function readExtendedScope(env) {
   const value = env.WOW_EXTENDED_SCOPE;
   if (value === undefined || value === 'full') return 'full';
   if (value === 'rpc') return 'rpc';
+  if (value === 'privacy') return 'privacy';
   throw Error('Invalid protected acceptance scope');
 }
 function check(ok) { if (!ok) throw Error('RPC authorization window mismatch'); }
