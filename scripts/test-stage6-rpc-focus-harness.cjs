@@ -31,6 +31,7 @@ test('RPC focus is explicit opt-in, defaults to full, rejects malformed scope wi
  assert.equal(readExtendedScope({}),'full');assert.equal(readExtendedScope({WOW_EXTENDED_SCOPE:'full'}),'full');
  assert.equal(readExtendedScope({WOW_EXTENDED_SCOPE:'rpc'}),'rpc');
  assert.equal(readExtendedScope({WOW_EXTENDED_SCOPE:'privacy'}),'privacy');
+ assert.equal(readExtendedScope({WOW_EXTENDED_SCOPE:'lifecycle'}),'lifecycle');
  for(const invalid of ['', 'RPC','invalid','PRIVATE_SENTINEL'])assert.throws(()=>readExtendedScope({WOW_EXTENDED_SCOPE:invalid}),{message:'Invalid protected acceptance scope'});
 });
 test('RPC focus preserves all six matrix groups and verifies exact roles at both boundaries',async()=>{
