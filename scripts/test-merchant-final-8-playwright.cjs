@@ -535,3 +535,43 @@ test('PLAYWRIGHT: Package all 8 screenshots into WOW_MERCHANT_FINAL_8_RENDERED_S
   const zipStats = fs.statSync(zipPath);
   assert(zipStats.size > 50000, `ZIP archive size too small: ${zipStats.size}`);
 });
+
+test('PLAYWRIGHT RESPONSIVE: dashboard SVG and offer hero actions remain usable', async () => {
+  for (const colorScheme of ['light', 'dark']) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme });
+    try {
+      const page = await context.newPage();
+      const warnings = [];
+      page.on('console', message => {
+        if (/Invalid DOM property.*transform-/i.test(message.text())) warnings.push('invalid SVG transform property');
+      });
+      await openPreview(page, new URL('/?preview=1', origin));
+      await page.getByText('حصة العروض قيد المراجعة').first().waitFor({ state: 'visible', timeout: 10000 });
+      assert.deepEqual(warnings, [], 'dashboard SVG DOM warnings: ' + colorScheme);
+      await openPreview(page, new URL('/offers?preview=1', origin));
+      for (const width of [320, 390, 430]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const name of ['دليل العروض', 'إنشاء عرض جديد']) {
+          const button = page.getByRole('button', { name, exact: true }).first();
+          await button.waitFor({ state: 'visible', timeout: 10000 });
+          const bounds = await button.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            let left = 0, right = window.innerWidth;
+            for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+              if (/hidden|clip|auto|scroll/.test(getComputedStyle(parent).overflowX)) {
+                const parentRect = parent.getBoundingClientRect();
+                left = Math.max(left, parentRect.left);
+                right = Math.min(right, parentRect.right);
+              }
+            }
+            return { width: rect.width, height: rect.height, unclipped: rect.left >= left - 1 && rect.right <= right + 1 };
+          });
+          assert(bounds.unclipped && bounds.width >= 44 && bounds.height >= 44,
+            'Offer action clipped or undersized: ' + colorScheme + ' ' + width + ' ' + name + ' ' + JSON.stringify(bounds));
+        }
+      }
+    } finally {
+      await context.close();
+    }
+  }
+});
