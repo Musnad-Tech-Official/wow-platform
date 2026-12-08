@@ -595,10 +595,25 @@ test('PLAYWRIGHT CONTRAST: selected offer controls and status text in both theme
           const locator = page.getByText(label, { exact: label !== 'النشاط التجاري:' }).first();
           await locator.waitFor({ state: 'visible', timeout: 10000 });
           const result = await locator.evaluate(el => {
+            // Keep legacy computed RGB exact; modern CSS colors need browser-managed sRGB conversion.
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            const ctx = canvas.getContext('2d', { colorSpace: 'srgb', colorType: 'float16', willReadFrequently: true });
             const parse = value => {
-              const numbers = value.match(/[\d.]+/g)?.map(Number);
-              if (!numbers || numbers.length < 3 || !/^rgba?\(/.test(value)) throw Error('Unsupported computed color');
-              return [...numbers.slice(0,3), numbers[3] ?? 1];
+              const rgb = value.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+              if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])];
+              if (!CSS.supports('color', value)) throw Error('Unsupported computed color: ' + value);
+              if (!ctx || ctx.getContextAttributes().colorType !== 'float16') throw Error('High precision sRGB conversion unavailable');
+              // Canvas silently ignores an unsupported fillStyle. Verify from two distinct sentinels.
+              ctx.fillStyle = '#010203'; ctx.fillStyle = value; const first = ctx.fillStyle;
+              ctx.fillStyle = '#040506'; ctx.fillStyle = value;
+              if (first !== ctx.fillStyle) throw Error('Canvas cannot resolve computed color: ' + value);
+              ctx.clearRect(0, 0, 1, 1); ctx.fillRect(0, 0, 1, 1);
+              const { data, pixelFormat } = ctx.getImageData(0, 0, 1, 1, { colorSpace: 'srgb', pixelFormat: 'rgba-float16' });
+              if (pixelFormat !== 'rgba-float16' || data.length !== 4 || !Array.from(data).every(Number.isFinite)) throw Error('Invalid sRGB conversion: ' + value);
+              // Contrast is measured on the standard sRGB display gamut.
+              const clamp = n => Math.min(1, Math.max(0, n));
+              return [clamp(data[0]) * 255, clamp(data[1]) * 255, clamp(data[2]) * 255, clamp(data[3])];
             };
             const mix = (foreground, background) => foreground.slice(0,3).map((c,i) => c * foreground[3] + background[i] * (1 - foreground[3])).concat(1);
             const layers = [];
