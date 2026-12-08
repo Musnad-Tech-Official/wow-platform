@@ -635,3 +635,44 @@ test('PLAYWRIGHT CONTRAST: selected offer controls and status text in both theme
     } finally { await context.close(); }
   }
 });
+test('PLAYWRIGHT ACCESSIBILITY: completed offer step is reachable and usable at phone widths', async () => {
+  const failures = [];
+  for (const colorScheme of ['light', 'dark']) {
+    for (const width of [320, 375, 430]) {
+      const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme });
+      try {
+        const page = await context.newPage();
+        const label = `${width}px ${colorScheme}`;
+        await openPreview(page, new URL('/offers/editor/pricing?preview=1', origin));
+        const completed = page.getByRole('button', { name: 'خطوة 1: التعريف (مكتملة)', exact: true });
+        await completed.waitFor({ state: 'visible', timeout: 10000 });
+        const target = await completed.boundingBox();
+        const documentWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+        const reached = async () => completed.evaluate(element => element === document.activeElement);
+        for (let attempt = 0; attempt < 35 && !(await reached()); attempt++) {
+          await page.keyboard.press('Tab');
+        }
+        const keyboard = await reached();
+        let returned = false;
+        if (keyboard) {
+          await page.keyboard.press('Enter');
+          try {
+            await page.waitForURL(url => url.pathname.replace(/\/$/, '') === '/offers/editor', { timeout: 5000 });
+            returned = true;
+          } catch (error) {
+            if (error.name !== 'TimeoutError') throw error;
+          }
+        }
+        const observation = { width: target?.width, height: target?.height, documentWidth, keyboard, returned };
+        console.log('Offer editor accessibility probe:', label, observation);
+        if (!target || target.width < 48 || target.height < 48 || target.x < -1 ||
+            target.x + target.width > width + 1 || documentWidth > width + 1 || !keyboard || !returned) {
+          failures.push(label + ' ' + JSON.stringify(observation));
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  }
+  assert.deepEqual(failures, [], 'Completed offer step must be at least 48×48 and usable by keyboard without horizontal overflow.');
+});
