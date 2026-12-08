@@ -96,7 +96,7 @@ async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcRe
   check('reviewer-downloads-actual-proof',await readSigned('admReviewer','wow-verification-evidence',key,proof));
   check('viewer-approval-denied',denied(await call('admViewer','wow_admin_decide_business_verification_checked',verification(vid,'approved',submission,[key]))));
   const stale=await call('admReviewer','wow_admin_decide_business_verification_checked',verification(vid,'approved',randomUUID(),[key]));
-  check('stale-review-denied',stale?.ok===false&&stale.code==='40001');
+  check('stale-review-denied',stale?.ok===false&&stale.status===409&&stale.code==='PT409');
   check('initial-approved',mustId(await call('admReviewer','wow_admin_decide_business_verification_checked',verification(vid,'approved',submission,[key])))===vid);
   const approved=await getScope('owner');
   check('approved-business',ok(approved)&&approved.data.some(x=>x.id===businessId&&x.status==='approved'));
