@@ -117,8 +117,8 @@ export function OfferDefinitionScreen() {
             وضّح ما سيحصل عليه العميل دون مبالغة، واربط العرض بنشاطك المعتمد.
           </AppText>
           <View className="flex-row items-center gap-1.5 mt-1">
-            <CheckCircle2 size={13} color="#15803D" />
-            <AppText variant="caption" className="font-tajawal-bold text-[11px] text-green-700">
+            <CheckCircle2 size={13} color={colors.success} />
+            <AppText variant="caption" tone="success" className="font-tajawal-bold text-[11px]">
               النشاط التجاري: {draftBusinessName}
             </AppText>
           </View>
@@ -165,13 +165,13 @@ export function OfferDefinitionScreen() {
                 >
                   <IconComp
                     size={18}
-                    color={isSelected ? '#0F172D' : colors.foreground}
+                    color={isSelected ? (isDark ? colors.actionForeground : colors.primaryForeground) : colors.foreground}
                     strokeWidth={2}
                   />
                   <AppText
                     variant="label"
                     className="font-tajawal-bold text-xs"
-                    style={{ color: isSelected ? '#0F172D' : colors.foreground }}
+                    style={{ color: isSelected ? (isDark ? colors.actionForeground : colors.primaryForeground) : colors.foreground }}
                   >
                     {type.label}
                   </AppText>
