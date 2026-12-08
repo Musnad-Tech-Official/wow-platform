@@ -145,12 +145,12 @@ export function OfferReviewScreen() {
             <View className="flex-row items-center gap-2 mb-1">
               {/* Separate UI checklist and send vector icons */}
               <View className="w-7 h-7 rounded-lg bg-yellow-500/20 items-center justify-center">
-                <CheckSquare size={16} color="#D97706" />
+                <CheckSquare size={16} color={colors.warning} />
               </View>
               <View className="w-7 h-7 rounded-lg bg-navy/10 items-center justify-center">
-                <Send size={15} color="#0F172D" />
+                <Send size={15} color={colors.foreground} />
               </View>
-              <AppText variant="caption" className="font-tajawal-bold text-xs text-yellow-800">
+              <AppText variant="caption" tone="warning" className="font-tajawal-bold text-xs">
                 قائمة التدقيق قبل الإرسال
               </AppText>
             </View>
@@ -196,8 +196,8 @@ export function OfferReviewScreen() {
               className="flex-row items-center gap-1 px-2.5 py-1 rounded-lg border active:opacity-75"
               style={{ borderColor: colors.border }}
             >
-              <Edit2 size={13} color={colors.primary} />
-              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.primary }}>
+              <Edit2 size={13} color={colors.actionForeground} />
+              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.actionForeground }}>
                 تعديل
               </AppText>
             </Pressable>
@@ -234,8 +234,8 @@ export function OfferReviewScreen() {
               className="flex-row items-center gap-1 px-2.5 py-1 rounded-lg border active:opacity-75"
               style={{ borderColor: colors.border }}
             >
-              <Edit2 size={13} color={colors.primary} />
-              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.primary }}>
+              <Edit2 size={13} color={colors.actionForeground} />
+              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.actionForeground }}>
                 تعديل
               </AppText>
             </Pressable>
@@ -246,7 +246,7 @@ export function OfferReviewScreen() {
 
           <View className="items-end gap-1">
             <View className="flex-row items-baseline gap-2">
-              <AppText className="font-tajawal-bold text-base" style={{ color: colors.primary }}>
+              <AppText className="font-tajawal-bold text-base" style={{ color: colors.actionForeground }}>
                 {draft.finalPrice || 'السعر غير مكتمل'} {draft.currency}
               </AppText>
               {draft.originalPrice && Number(draft.originalPrice) > 0 ? (
@@ -262,7 +262,7 @@ export function OfferReviewScreen() {
             </AppText>
 
             {draft.mandatoryFees ? (
-              <AppText variant="caption" className="font-tajawal-medium text-xs text-amber-700 text-right">
+              <AppText variant="caption" tone="warning" className="font-tajawal-medium text-xs text-right">
                 رسوم إضافية: {draft.mandatoryFees}
               </AppText>
             ) : null}
@@ -288,8 +288,8 @@ export function OfferReviewScreen() {
               className="flex-row items-center gap-1 px-2.5 py-1 rounded-lg border active:opacity-75"
               style={{ borderColor: colors.border }}
             >
-              <Edit2 size={13} color={colors.primary} />
-              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.primary }}>
+              <Edit2 size={13} color={colors.actionForeground} />
+              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.actionForeground }}>
                 تعديل
               </AppText>
             </Pressable>
@@ -310,7 +310,7 @@ export function OfferReviewScreen() {
               {draft.endsAt ? formatOfferLocalDate(draft.endsAt) : '—'}
             </AppText>
 
-            <AppText variant="caption" className="font-tajawal-medium text-xs text-right" style={{ color: draft.merchantAvailable ? '#15803D' : '#D97706' }}>
+            <AppText variant="caption" className="font-tajawal-medium text-xs text-right" style={{ color: draft.merchantAvailable ? colors.success : colors.warning }}>
               الحالة التشغيلية: {draft.merchantAvailable ? 'متاح للعملاء' : 'متوقف مؤقتاً'}
             </AppText>
           </View>
@@ -326,8 +326,8 @@ export function OfferReviewScreen() {
               className="flex-row items-center gap-1 px-2.5 py-1 rounded-lg border active:opacity-75"
               style={{ borderColor: colors.border }}
             >
-              <Edit2 size={13} color={colors.primary} />
-              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.primary }}>
+              <Edit2 size={13} color={colors.actionForeground} />
+              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.actionForeground }}>
                 تعديل
               </AppText>
             </Pressable>
@@ -339,10 +339,10 @@ export function OfferReviewScreen() {
           <View className="items-end gap-0.5">
             {draft.evidenceFile ? (
               <View className="flex-row items-center gap-1.5">
-                <AppText className="font-tajawal-bold text-xs text-green-700">
+                <AppText tone="success" className="font-tajawal-bold text-xs">
                   {draft.evidenceFile.name} ({(draft.evidenceFile.size / 1024).toFixed(0)} كيلوبايت)
                 </AppText>
-                <ShieldCheck size={14} color="#15803D" />
+                <ShieldCheck size={14} color={colors.success} />
               </View>
             ) : (
               <AppText variant="caption" muted className="text-right text-[11px]">

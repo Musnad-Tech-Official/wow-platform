@@ -209,7 +209,7 @@ export function OfferBranchesScreen() {
               className="flex-row items-center gap-1.5 px-2.5 py-1 rounded-lg border active:opacity-75"
               style={{ borderColor: colors.border }}
             >
-              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.primary }}>
+              <AppText variant="caption" className="font-tajawal-bold text-xs" style={{ color: colors.actionForeground }}>
                 {allEligibleSelected ? 'إلغاء تحديد الكل' : 'تحديد كل الفروع المؤهلة'}
               </AppText>
             </Pressable>
@@ -276,13 +276,13 @@ export function OfferBranchesScreen() {
                       ? '#3F3F46'
                       : '#E2E8F0',
                     borderWidth: isSelected ? 2 : 1,
-                    opacity: isApproved ? 1 : 0.6,
+                    
                   }}
                 >
                   {/* Selection Checkbox */}
                   <View className="shrink-0">
                     {isSelected ? (
-                      <CheckSquare size={22} color="#0F172D" />
+                      <CheckSquare size={22} color={isDark ? colors.actionForeground : colors.primaryForeground} />
                     ) : (
                       <Square size={22} color={isDark ? '#71717A' : '#94A3B8'} />
                     )}
@@ -293,7 +293,7 @@ export function OfferBranchesScreen() {
                     <View className="flex-row items-center gap-1.5">
                       <AppText
                         className="font-tajawal-bold text-sm text-right"
-                        style={{ color: isSelected ? '#0F172D' : colors.foreground }}
+                        style={{ color: isSelected ? (isDark ? colors.actionForeground : colors.primaryForeground) : colors.foreground }}
                       >
                         {branch.name}
                       </AppText>
@@ -302,13 +302,13 @@ export function OfferBranchesScreen() {
                       variant="caption"
                       muted
                       className="text-right text-[11px]"
-                      style={{ color: isSelected ? '#334155' : undefined }}
+                      style={{ color: isSelected ? (isDark ? colors.foreground : '#334155') : undefined }}
                     >
                       {branch.city} • {branch.district || branch.address_line || 'فرع معتمد'} •{' '}
                       <AppText
                         className="font-tajawal-bold text-[11px]"
                         style={{
-                          color: isApproved ? '#15803D' : '#D97706',
+                          color: isApproved ? colors.success : colors.warning,
                         }}
                       >
                         {isApproved ? 'فرع مؤهل' : 'بانتظار تأهيل الفرع'}
@@ -460,7 +460,7 @@ export function OfferBranchesScreen() {
                   <AppText
                     variant="caption"
                     className="font-tajawal-bold text-xs text-center"
-                    style={{ color: isSelected ? '#0F172D' : colors.foreground }}
+                    style={{ color: isSelected ? (isDark ? colors.actionForeground : colors.primaryForeground) : colors.foreground }}
                   >
                     {opt.label}
                   </AppText>

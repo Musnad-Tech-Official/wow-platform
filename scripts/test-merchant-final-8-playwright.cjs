@@ -575,3 +575,63 @@ test('PLAYWRIGHT RESPONSIVE: dashboard SVG and offer hero actions remain usable'
     }
   }
 });
+
+test('PLAYWRIGHT CONTRAST: selected offer controls and status text in both themes', async () => {
+  const targets = [
+    ['/offers/editor', ['منتج', 'النشاط التجاري:']],
+    ['/offers/editor/pricing', ['تخفيض سعري']],
+    ['/offers/editor/branches', ['فرع التحرير', 'فرع مؤهل']],
+    ['/offers/editor/evidence', ['تم رفع المستند الخاص بنجاح', 'تم الحفظ والرفع']],
+    ['/offers/editor/review', ['قائمة التدقيق قبل الإرسال', 'تعديل']],
+    ['/offers/details', ['معتمد']],
+  ];
+  for (const colorScheme of ['light', 'dark']) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme });
+    try {
+      const page = await context.newPage();
+      for (const [route, labels] of targets) {
+        await openPreview(page, new URL(route + '?preview=1', origin));
+        for (const label of labels) {
+          const locator = page.getByText(label, { exact: label !== 'النشاط التجاري:' }).first();
+          await locator.waitFor({ state: 'visible', timeout: 10000 });
+          const result = await locator.evaluate(el => {
+            // Keep legacy computed RGB exact; modern CSS colors need browser-managed sRGB conversion.
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            const ctx = canvas.getContext('2d', { colorSpace: 'srgb', colorType: 'float16', willReadFrequently: true });
+            const parse = value => {
+              const rgb = value.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
+              if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])];
+              if (!CSS.supports('color', value)) throw Error('Unsupported computed color: ' + value);
+              if (!ctx || ctx.getContextAttributes().colorType !== 'float16') throw Error('High precision sRGB conversion unavailable');
+              // Canvas silently ignores an unsupported fillStyle. Verify from two distinct sentinels.
+              ctx.fillStyle = '#010203'; ctx.fillStyle = value; const first = ctx.fillStyle;
+              ctx.fillStyle = '#040506'; ctx.fillStyle = value;
+              if (first !== ctx.fillStyle) throw Error('Canvas cannot resolve computed color: ' + value);
+              ctx.clearRect(0, 0, 1, 1); ctx.fillRect(0, 0, 1, 1);
+              const { data, pixelFormat } = ctx.getImageData(0, 0, 1, 1, { colorSpace: 'srgb', pixelFormat: 'rgba-float16' });
+              if (pixelFormat !== 'rgba-float16' || data.length !== 4 || !Array.from(data).every(Number.isFinite)) throw Error('Invalid sRGB conversion: ' + value);
+              // Contrast is measured on the standard sRGB display gamut.
+              const clamp = n => Math.min(1, Math.max(0, n));
+              return [clamp(data[0]) * 255, clamp(data[1]) * 255, clamp(data[2]) * 255, clamp(data[3])];
+            };
+            const mix = (foreground, background) => foreground.slice(0,3).map((c,i) => c * foreground[3] + background[i] * (1 - foreground[3])).concat(1);
+            const layers = [];
+            for (let node = el; node; node = node.parentElement) layers.push(getComputedStyle(node));
+            let background = [255,255,255,1];
+            for (const layer of [...layers].reverse()) background = mix(parse(layer.backgroundColor), background);
+            const foreground = mix(parse(layers[0].color), background);
+            const luminance = rgb => rgb.slice(0,3).reduce((total, channel, i) => {
+              const n = channel / 255, linear = n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+              return total + linear * [0.2126,0.7152,0.0722][i];
+            },0);
+            const a = luminance(foreground), b = luminance(background);
+            return { ratio: (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05), opacity: layers.reduce((n,s) => n*Number(s.opacity),1) };
+          });
+          assert(result.ratio >= 4.5 && result.opacity >= 0.99,
+            'Text contrast below 4.5:1: ' + colorScheme + ' ' + route + ' ' + label + ' ' + JSON.stringify(result));
+        }
+      }
+    } finally { await context.close(); }
+  }
+});

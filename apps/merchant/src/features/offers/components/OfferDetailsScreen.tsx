@@ -178,37 +178,37 @@ export function OfferDetailsScreen() {
     approved: {
       label: 'معتمد',
       badgeBg: isDark ? '#064E3B' : '#ECFDF5',
-      badgeColor: '#059669',
+      badgeColor: colors.success,
       icon: CheckCircle2,
     },
     pending: {
       label: 'قيد المراجعة',
       badgeBg: isDark ? '#422006' : '#FEF3C7',
-      badgeColor: '#D97706',
+      badgeColor: colors.warning,
       icon: Clock,
     },
     needs_changes: {
       label: 'يحتاج تعديل',
       badgeBg: isDark ? '#451B20' : '#FFF1F2',
-      badgeColor: '#E11D48',
+      badgeColor: colors.danger,
       icon: AlertTriangle,
     },
     rejected: {
       label: 'مرفوض',
       badgeBg: isDark ? '#451B20' : '#FFF1F2',
-      badgeColor: '#E11D48',
+      badgeColor: colors.danger,
       icon: XCircle,
     },
     draft: {
       label: 'مسودة',
       badgeBg: isDark ? '#1E293B' : '#EFF6FF',
-      badgeColor: '#2563EB',
+      badgeColor: colors.info,
       icon: HelpCircle,
     },
   }[reviewStatus] || {
     label: 'قيد المراجعة',
     badgeBg: isDark ? '#422006' : '#FEF3C7',
-    badgeColor: '#D97706',
+    badgeColor: colors.warning,
     icon: Clock,
   };
 
@@ -374,7 +374,7 @@ export function OfferDetailsScreen() {
         style={{ backgroundColor: colors.surface, borderColor: colors.border }}
       >
         <View className="flex-row items-center justify-between">
-          <AppText className="font-tajawal-bold text-lg" style={{ color: colors.primary }}>
+          <AppText className="font-tajawal-bold text-lg" style={{ color: colors.actionForeground }}>
             {activeVersion?.final_price || '—'} {activeVersion?.currency || 'ريال يمني'}
           </AppText>
           <AppText variant="caption" muted className="text-xs">
@@ -437,7 +437,7 @@ export function OfferDetailsScreen() {
             >
               <AppText
                 className="font-tajawal-bold text-xs"
-                style={{ color: isVisibleToCustomers ? '#059669' : colors.foreground }}
+                style={{ color: isVisibleToCustomers ? colors.success : colors.foreground }}
               >
                 {isVisibleToCustomers ? 'ظاهر' : 'مخفي'}
               </AppText>
