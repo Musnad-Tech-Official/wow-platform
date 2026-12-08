@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Pressable } from 'react-native';
 import { Check } from 'lucide-react-native';
 import { AppText } from '@wow/ui';
-import { useTheme } from '@wow/theme';
+import { useTheme, useWowColors } from '@wow/theme';
 
 export interface OfferEditorStepperProps {
   currentStep: 1 | 2 | 3 | 4 | 5;
@@ -12,6 +12,7 @@ export interface OfferEditorStepperProps {
 export function OfferEditorStepper({ currentStep, onStepPress }: OfferEditorStepperProps) {
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
+  const colors = useWowColors();
 
   const steps: { number: 1 | 2 | 3 | 4 | 5; label: string }[] = [
     { number: 1, label: 'التعريف' },
@@ -59,7 +60,7 @@ export function OfferEditorStepper({ currentStep, onStepPress }: OfferEditorStep
                 disabled={!isAccessible}
                 onPress={() => onStepPress?.(step.number)}
                 className="items-center gap-1.5"
-                style={{ opacity: isAccessible || isActive ? 1 : 0.6 }}
+                style={{ opacity: 1 }}
               >
                 <View
                   className="w-9 h-9 rounded-full items-center justify-center border"
@@ -83,7 +84,7 @@ export function OfferEditorStepper({ currentStep, onStepPress }: OfferEditorStep
                   }}
                 >
                   {isCompleted ? (
-                    <Check size={16} color="#15803D" strokeWidth={2.5} />
+                    <Check size={16} color={colors.success} strokeWidth={2.5} />
                   ) : (
                     <AppText
                       className="font-tajawal-bold text-xs"
@@ -113,8 +114,8 @@ export function OfferEditorStepper({ currentStep, onStepPress }: OfferEditorStep
                         ? '#A1A1AA'
                         : '#475569'
                       : isDark
-                      ? '#71717A'
-                      : '#94A3B8',
+                      ? '#A1A1AA'
+                      : '#475569',
                   }}
                 >
                   {step.label}
