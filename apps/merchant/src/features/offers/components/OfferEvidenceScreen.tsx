@@ -256,8 +256,8 @@ export function OfferEvidenceScreen() {
         {/* Upload Progress Indicator */}
         {(uploadMutation.isPending || uploadProgress) && (
           <View className="flex-row items-center gap-2 p-3 rounded-xl bg-blue-500/10 border border-blue-500/30">
-            <ActivityIndicator size="small" color="#2563EB" />
-            <AppText variant="caption" className="font-tajawal-bold text-xs text-blue-700">
+            <ActivityIndicator size="small" color={colors.info} />
+            <AppText variant="caption" tone="info" className="font-tajawal-bold text-xs">
               {uploadProgress || 'جارٍ معالجة ورفع الملف بأمان...'}
             </AppText>
           </View>
@@ -266,9 +266,9 @@ export function OfferEvidenceScreen() {
         {/* Upload Success Indicator */}
         {draft.evidenceFile?.isUploaded && (
           <View className="flex-row items-center gap-2 p-3 rounded-xl bg-green-500/10 border border-green-500/30">
-            <FileCheck2 size={18} color="#15803D" />
+            <FileCheck2 size={18} color={colors.success} />
             <View className="flex-1 items-start">
-              <AppText variant="caption" className="font-tajawal-bold text-xs text-green-800">
+              <AppText variant="caption" tone="success" className="font-tajawal-bold text-xs">
                 تم رفع المستند الخاص بنجاح
               </AppText>
               <AppText variant="caption" muted className="text-[11px]">
@@ -286,7 +286,7 @@ export function OfferEvidenceScreen() {
             borderColor: isDark ? '#334155' : '#E2E8F0',
           }}
         >
-          <ShieldCheck size={18} color="#059669" style={{ marginTop: 2 }} />
+          <ShieldCheck size={18} color={colors.success} style={{ marginTop: 2 }} />
           <View className="flex-1 items-start gap-0.5">
             <AppText
               variant="caption"
