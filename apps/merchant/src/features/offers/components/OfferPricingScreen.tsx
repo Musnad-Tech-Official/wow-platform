@@ -242,7 +242,7 @@ export function OfferPricingScreen() {
                   <AppText
                     variant="caption"
                     className="font-tajawal-bold text-[11px] text-center"
-                    style={{ color: isSelected ? '#0F172D' : colors.foreground }}
+                    style={{ color: isSelected ? (isDark ? colors.actionForeground : colors.primaryForeground) : colors.foreground }}
                   >
                     {item.label}
                   </AppText>
@@ -346,7 +346,7 @@ export function OfferPricingScreen() {
                   <AppText
                     variant="caption"
                     className="font-tajawal-bold text-xs text-center"
-                    style={{ color: isSelected ? '#0F172D' : colors.foreground }}
+                    style={{ color: isSelected ? (isDark ? colors.actionForeground : colors.primaryForeground) : colors.foreground }}
                   >
                     {opt.label}
                   </AppText>
