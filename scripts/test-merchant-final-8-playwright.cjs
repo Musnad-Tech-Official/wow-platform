@@ -596,8 +596,8 @@ test('PLAYWRIGHT CONTRAST: selected offer controls and status text in both theme
           await locator.waitFor({ state: 'visible', timeout: 10000 });
           const result = await locator.evaluate(el => {
             const parse = value => {
-              const numbers = value.match(/[\\d.]+/g)?.map(Number);
-              if (!numbers || numbers.length < 3 || !/^rgba?\\(/.test(value)) throw Error('Unsupported computed color');
+              const numbers = value.match(/[\d.]+/g)?.map(Number);
+              if (!numbers || numbers.length < 3 || !/^rgba?\(/.test(value)) throw Error('Unsupported computed color');
               return [...numbers.slice(0,3), numbers[3] ?? 1];
             };
             const mix = (foreground, background) => foreground.slice(0,3).map((c,i) => c * foreground[3] + background[i] * (1 - foreground[3])).concat(1);
