@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Pressable } from 'react-native';
 import { Check } from 'lucide-react-native';
 import { AppText } from '@wow/ui';
-import { useTheme, useWowColors } from '@wow/theme';
+import { useTheme, useWowColors, wowLayoutTokens } from '@wow/theme';
 
 export interface OfferEditorStepperProps {
   currentStep: 1 | 2 | 3 | 4 | 5;
@@ -47,7 +47,7 @@ export function OfferEditorStepper({ currentStep, onStepPress }: OfferEditorStep
         {steps.map((step, idx) => {
           const isActive = step.number === currentStep;
           const isCompleted = step.number < currentStep;
-          const isAccessible = isCompleted && onStepPress;
+          const isAccessible = isCompleted && Boolean(onStepPress);
 
           return (
             <React.Fragment key={step.number}>
@@ -60,7 +60,7 @@ export function OfferEditorStepper({ currentStep, onStepPress }: OfferEditorStep
                 disabled={!isAccessible}
                 onPress={() => onStepPress?.(step.number)}
                 className="items-center gap-1.5"
-                style={{ opacity: 1 }}
+                style={isAccessible ? { minWidth: wowLayoutTokens.minTouchSize, minHeight: wowLayoutTokens.minTouchSize } : undefined}
               >
                 <View
                   className="w-9 h-9 rounded-full items-center justify-center border"
@@ -125,7 +125,7 @@ export function OfferEditorStepper({ currentStep, onStepPress }: OfferEditorStep
               {/* Connecting line between steps */}
               {idx < steps.length - 1 && (
                 <View
-                  className="flex-1 h-0.5 mx-1.5 -mt-5"
+                  className="flex-1 h-0.5 mx-0.5 -mt-5"
                   style={{
                     backgroundColor: step.number < currentStep
                       ? '#22C55E'
