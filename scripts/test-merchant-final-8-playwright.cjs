@@ -716,3 +716,73 @@ test('PLAYWRIGHT ACCESSIBILITY: offer review step targets fit without overlap at
     }
   }
 });
+
+
+test('PLAYWRIGHT FUNCTIONAL: offer editor validates and preserves draft across all five preview steps', async () => {
+  for (const colorScheme of ['light', 'dark']) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme });
+    const writes = [];
+    const errors = [];
+    try {
+      const page = await context.newPage();
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('request', request => {
+        const u = new URL(request.url());
+        const method = request.method();
+        const tableWrite = /\/rest\/v1\//.test(u.pathname) && (
+          ['PATCH', 'PUT', 'DELETE'].includes(method) || (method === 'POST' && !u.pathname.includes('/rpc/')));
+        const rpcWrite = method === 'POST' && /\/rest\/v1\/rpc\/wow_(?:create|update|delete|save|submit|set|approve|reject|upload|attach)/.test(u.pathname);
+        const storageWrite = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && /\/storage\/v1\/object\//.test(u.pathname) && !u.pathname.includes('/sign/');
+        if (tableWrite || rpcWrite || storageWrite) writes.push(method + ' ' + u.pathname);
+      });
+      const next = name => page.getByRole('button', { name, exact: true });
+      const route = path => page.waitForURL(u => u.pathname.replace(/\/$/, '') === path && u.searchParams.get('preview') === '1', { timeout: 10000 });
+      const title = 'عرض قبول محرر واو';
+      const terms = 'شروط اختبار المسودة؛ لا توجد رسوم إضافية.';
+      await openPreview(page, new URL('/offers/editor?preview=1', origin));
+      const titleInput = page.getByPlaceholder('مثلاً: صيانة أولية لجهازك أو خصم خاص');
+      const nextPricing = next('التالي: الانتقال إلى السعر والمزايا');
+      await titleInput.fill('');
+      assert.equal(await nextPricing.isDisabled(), true, 'empty title must block progression');
+      await titleInput.fill(title);
+      await page.getByRole('button', { name: 'نوع العرض: خدمة', exact: true }).click();
+      await nextPricing.click();
+      await route('/offers/editor/pricing');
+      const price = page.getByPlaceholder('المبلغ الفعلي المطلوب');
+      const reference = page.getByPlaceholder('اختياري (مثلاً: السعر المعتاد قبل الخصم)');
+      await price.fill('12000');
+      await reference.fill('10000');
+      const nextBranches = next('التالي: الانتقال إلى الفروع والمدة');
+      assert.equal(await nextBranches.isDisabled(), true, 'reference below final price must block progression');
+      await reference.fill('15000');
+      await page.getByRole('button', { name: 'نوع الفائدة: هدية أو ميزة إضافية', exact: true }).click();
+      await page.getByPlaceholder('الكميات، المستثنيات، حدود الاستخدام، أو شروط الضمان...').fill(terms);
+      await nextBranches.click();
+      await route('/offers/editor/branches');
+      const branch = page.getByRole('checkbox', { name: 'فرع التحرير: فرع مؤهل', exact: true });
+      const pendingBranch = page.getByRole('checkbox', { name: 'فرع صيانة: بانتظار تأهيل الفرع', exact: true });
+      assert.equal(await pendingBranch.isDisabled(), true, 'unapproved branch must stay unavailable');
+      await branch.click();
+      const nextEvidence = next('التالي: الانتقال إلى المستندات الداعمة');
+      assert.equal(await nextEvidence.isDisabled(), true, 'no eligible branch must block progression');
+      await branch.click();
+      await nextEvidence.click();
+      await route('/offers/editor/evidence');
+      await next('التالي: الانتقال إلى المراجعة والإرسال').click();
+      await route('/offers/editor/review');
+      await page.getByText(title, { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+      await page.getByText('12000 YER', { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+      await page.getByText(/نوع الفائدة: هدية أو ميزة إضافية/).waitFor({ state: 'visible', timeout: 10000 });
+      await page.getByText('الشروط: ' + terms, { exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+      await next('تعديل تعريف العرض').click();
+      await route('/offers/editor');
+      assert.equal(await titleInput.inputValue(), title, 'draft title lost during navigation');
+      await nextPricing.click();
+      await route('/offers/editor/pricing');
+      assert.equal(await price.inputValue(), '12000', 'draft price lost during navigation');
+      assert.equal(await reference.inputValue(), '15000', 'reference price lost during navigation');
+      assert.deepEqual(writes, [], 'preview must not attempt cloud mutations');
+      assert.deepEqual(errors, [], 'preview must not trigger uncaught browser errors');
+    } finally { await context.close(); }
+  }
+});
