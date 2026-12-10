@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, ScrollView, TextInput, Modal } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
@@ -91,6 +91,9 @@ function MerchantComplaintDetailsContent() {
   const [responseMessage, setResponseMessage] = useState('');
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submissionLock = useRef(false);
+  const completedRequest = useRef<string | null>(null);
+  const [completedRequestId, setCompletedRequestId] = useState<string | null>(null);
   const [sendSuccess, setSendSuccess] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [evidenceFiles, setEvidenceFiles] = useState<(SelectedEvidenceFile | null)[]>([null, null, null]);
@@ -119,9 +122,10 @@ function MerchantComplaintDetailsContent() {
     detail?.status === 'waiting' && requestedUpdate &&
     (!lastProprietorReply || Date.parse(requestedUpdate.created_at) > Date.parse(lastProprietorReply.created_at))
   );
-  const canRespond = Boolean(detail && isOwner && detail.is_owner && responseRequested);
+  const canRespond = Boolean(detail && isOwner && detail.is_owner && responseRequested && requestedUpdate?.id !== completedRequestId);
 
   const handleOpenReview = () => {
+    if (!canRespond || submissionLock.current || submitting) return;
     if (responseMessage.trim().length < 5) {
       setSendError('يجب أن يحتوي الرد على 5 أحرف على الأقل.');
       return;
@@ -139,7 +143,10 @@ function MerchantComplaintDetailsContent() {
   };
 
   const handleSendResponse = async () => {
-    if (!complaintId || !canRespond || submitting) return;
+    if (!complaintId || !canRespond || submitting || !requestedUpdate ||
+      submissionLock.current || completedRequest.current === requestedUpdate.id ||
+      responseMessage.trim().length < 5 || responseMessage.trim().length > 3000) return;
+    submissionLock.current = true;
     setSubmitting(true);
     setSendError(null);
     setSendSuccess(null);
@@ -147,10 +154,8 @@ function MerchantComplaintDetailsContent() {
     try {
       if (isSyntheticPreview) {
         setSendSuccess('تم إرسال الرد الرسمي إلى الإدارة بنجاح (معاينة)');
-        setTimeout(() => {
-          setConfirmModalOpen(false);
-          setResponseMessage('');
-        }, 1200);
+        setConfirmModalOpen(false);
+        setResponseMessage('');
         return;
       }
 
@@ -182,17 +187,19 @@ function MerchantComplaintDetailsContent() {
         ...(uploadedKeys.length ? { evidenceKeys: uploadedKeys } : {}),
       });
 
+      // A successful reply consumes this exact request even before the query refreshes.
+      completedRequest.current = requestedUpdate.id;
+      setCompletedRequestId(requestedUpdate.id);
       setSendSuccess('تم تسجيل الرد وإشعار فريق المراجعة الإدارية.');
-      setTimeout(() => {
-        setConfirmModalOpen(false);
-        setResponseMessage('');
-        setEvidenceFiles([null, null, null]);
-      }, 1500);
+      setConfirmModalOpen(false);
+      setResponseMessage('');
+      setEvidenceFiles([null, null, null]);
     } catch (err: unknown) {
       setSendError((err instanceof Error ? err.message : 'تعذر إرسال الرد إلى الإدارة.')
         + ' تحقق من سجل الحالة قبل إعادة الإرسال إذا انقطع الاتصال.');
       void refetchDetail();
     } finally {
+      submissionLock.current = false;
       setSubmissionPhase('idle');
       setSubmitting(false);
     }
@@ -397,7 +404,7 @@ function MerchantComplaintDetailsContent() {
                 onChangeText={setResponseMessage}
                 multiline
                 numberOfLines={4}
-                editable={canRespond && !isClosed}
+                editable={canRespond && !isClosed && !submitting}
                 placeholder="رد موضوعي يستند إلى الوقائع المتاحة"
                 placeholderTextColor={isDark ? '#71717A' : '#A1A1AA'}
                 className="w-full rounded-xl p-3 border text-right text-sm"
@@ -459,7 +466,7 @@ function MerchantComplaintDetailsContent() {
               title="معاينة إرسال الرد"
               variant="primary"
               size="lg"
-              disabled={!canRespond || isClosed || responseMessage.trim().length < 5}
+              disabled={!canRespond || isClosed || submitting || responseMessage.trim().length < 5}
               onPress={handleOpenReview}
             />
           </View>
@@ -512,7 +519,7 @@ function MerchantComplaintDetailsContent() {
                   title={submitting ? (submissionPhase === 'uploading' ? 'جارٍ رفع المستندات...' : 'جارٍ الإرسال...') : 'إرسال رسمي'}
                   variant="primary"
                   size="md"
-                  disabled={submitting}
+                  disabled={submitting || !canRespond}
                   onPress={handleSendResponse}
                 />
               </View>
