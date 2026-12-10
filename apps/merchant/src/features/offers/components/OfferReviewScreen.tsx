@@ -33,7 +33,7 @@ export function OfferReviewScreen() {
     isSyntheticPreview,
   } = useOfferEditor();
 
-  const { data: allCategories = [] } = usePublicCategories();
+  const { data: allCategories = [], isLoading: categoriesLoading } = usePublicCategories();
   const { data: serverBranches = [] } = useBusinessBranches(businessId);
 
   const branches = useMemo(() => {
@@ -47,7 +47,17 @@ export function OfferReviewScreen() {
   );
 
   const selectedCategory = allCategories.find((c) => c.id === draft.categoryId);
-  const categoryDisplayName = selectedCategory?.name_ar || 'إلكترونيات ومستلزمات';
+  // Never present an unrelated category as the merchant's actual selection.
+  // The named fallback belongs only to the exact development preview fixture.
+  const categoryDisplayName = selectedCategory?.name_ar || (
+    isSyntheticPreview && draft.categoryId === 'cat-electronics-uuid'
+      ? 'إلكترونيات ومستلزمات'
+      : !draft.categoryId
+        ? 'لم تُحدد الفئة'
+        : categoriesLoading
+          ? 'جارٍ تحميل الفئة...'
+          : 'تعذر التحقق من الفئة'
+  );
 
   const offerKindArabic = {
     product: 'منتج',
