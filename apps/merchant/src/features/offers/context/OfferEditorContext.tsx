@@ -230,6 +230,10 @@ export function OfferEditorProvider({
       finalPrice: v.final_price !== null && v.final_price !== undefined ? String(v.final_price) : prev.finalPrice,
       originalPrice: v.original_price !== null && v.original_price !== undefined ? String(v.original_price) : prev.originalPrice,
       currency: v.currency ?? prev.currency,
+      // Restore the exact supported benefit choice saved by this editor.
+      benefitType: v.benefit_details === 'discount' || v.benefit_details === 'bundle' || v.benefit_details === 'gift'
+        ? v.benefit_details
+        : prev.benefitType,
       terms: v.terms ?? prev.terms,
       mandatoryFees: v.mandatory_fees ?? prev.mandatoryFees,
       startsAt: v.starts_at ?? prev.startsAt,
