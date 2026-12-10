@@ -95,3 +95,85 @@ test('AUD-036: reviewer-only complaint evidence opens via short-lived signed sto
  assert.match(api,/storage\.from\(wowStorageBuckets\.complaint\)\s*\.createSignedUrl\(reference, 60\)/);
  assert.doesNotMatch(panel,/console\.|getPublicUrl|JSON\.stringify\(complaint/);
 });
+
+
+// Execute the actual UI handlers with delayed mutations. Two events can invoke
+// the same render's closures before TanStack publishes isPending to React.
+function moderationHandlers(source, complaint, mutation, otherMutation, lock, ready = true) {
+  const start = source.indexOf(complaint ? '  async function submitUpdate()' : '  async function submit()');
+  const end = source.indexOf(complaint ? '  if (!canDecide)' : '  return (\n    <View', start);
+  assert(start >= 0 && end > start, 'Locate real moderation handlers');
+  const block = source.slice(start, end);
+  const noop = () => {};
+  const names = complaint
+    ? ['readyUpdate', 'selected', 'update', 'complaintId', 'normalizedNote', 'normalizedOutcome', 'setSelected', 'setNote', 'setOutcome', 'setConfirmUpdate', 'readyRequest', 'request', 'normalizedRequest', 'setRequestMessage', 'setConfirmRequest', 'submissionLock']
+    : ['valid', 'choice', 'mutation', 'ratingId', 'note', 'setChoice', 'setReason', 'setConfirmed', 'submissionLock'];
+  const values = complaint
+    ? [ready, 'closed', mutation, 'complaint', 'internal note', 'public outcome', noop, noop, noop, noop, ready, otherMutation, 'merchant request', noop, noop, lock]
+    : [ready, 'excluded', mutation, 'rating', 'reason', noop, noop, noop, lock];
+  return new Function(...names, block + '\nreturn ' + (complaint ? '{ submitUpdate, submitRequest }' : '{ submit }'))(...values);
+}
+
+test('W08: complaint decisions and merchant requests share a synchronous in-flight lock', async () => {
+  const source = read('apps/admin/src/features/w08/ComplaintActions.tsx');
+  assert.match(source, /const submissionLock = useRef\(false\)/);
+  for (const first of ['submitUpdate', 'submitRequest']) {
+    const calls = [];
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const mut = kind => ({ mutateAsync: async input => { calls.push({ kind, input }); await pending; } });
+    const lock = { current: false };
+    const h = moderationHandlers(source, true, mut('update'), mut('request'), lock);
+    const a = h[first]();
+    const b = h.submitUpdate();
+    const c = h.submitRequest();
+    try {
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].kind, first === 'submitUpdate' ? 'update' : 'request');
+      assert.equal(lock.current, true);
+    } finally {
+      release();
+      await Promise.all([a, b, c]);
+    }
+    assert.equal(lock.current, false);
+  }
+});
+
+test('W08: duplicate rating moderation events dispatch a single request before React renders', async () => {
+  const source = read('apps/admin/src/features/w08/RatingDecision.tsx');
+  assert.match(source, /const submissionLock = useRef\(false\)/);
+  let count = 0;
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const lock = { current: false };
+  const h = moderationHandlers(source, false, { mutateAsync: async () => { count++; await pending; } }, null, lock);
+  const a = h.submit();
+  const b = h.submit();
+  try { assert.equal(count, 1); assert.equal(lock.current, true); }
+  finally { release(); await Promise.all([a, b]); }
+  assert.equal(lock.current, false);
+});
+
+test('W08: invalid confirmations cannot start writes, and rejected writes release the lock', async () => {
+  for (const [path, complaint, actions] of [
+    ['ComplaintActions.tsx', true, ['submitUpdate', 'submitRequest']],
+    ['RatingDecision.tsx', false, ['submit']],
+  ]) {
+    const source = read('apps/admin/src/features/w08/' + path);
+    let count = 0;
+    const failed = { mutateAsync: async () => { count++; throw Error('synthetic failure'); } };
+    for (const action of actions) {
+      const lock = { current: false };
+      await moderationHandlers(source, complaint, failed, failed, lock, false)[action]();
+      assert.equal(lock.current, false);
+      const before = count;
+      await moderationHandlers(source, complaint, failed, failed, lock)[action]();
+      assert.equal(count, before + 1);
+      assert.equal(lock.current, false);
+      await moderationHandlers(source, complaint, failed, failed, lock)[action]();
+      assert.equal(count, before + 2);
+      assert.equal(lock.current, false);
+    }
+    assert.equal(count, actions.length * 2);
+  }
+});
