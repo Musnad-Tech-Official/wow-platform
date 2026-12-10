@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import {
   useAdminRequestMerchantResponse, useAdminUpdateComplaint,
@@ -31,6 +31,7 @@ export function ComplaintActions({ complaintId, status, role }: {
   const [confirmUpdate, setConfirmUpdate] = useState(false);
   const [requestMessage, setRequestMessage] = useState('');
   const [confirmRequest, setConfirmRequest] = useState(false);
+  const submissionLock = useRef(false);
   const busy = update.isPending || request.isPending;
   const canDecide = canSubmitW06Decision(role);
   const normalizedNote = note.trim();
@@ -47,6 +48,8 @@ export function ComplaintActions({ complaintId, status, role }: {
 
   async function submitUpdate() {
     if (!readyUpdate || !selected) return;
+    if (submissionLock.current) return;
+    submissionLock.current = true;
     try {
       await update.mutateAsync({
         complaintId, status: selected, note: normalizedNote,
@@ -58,17 +61,23 @@ export function ComplaintActions({ complaintId, status, role }: {
       setConfirmUpdate(false);
     } catch {
       setConfirmUpdate(false);
+    } finally {
+      submissionLock.current = false;
     }
   }
 
   async function submitRequest() {
     if (!readyRequest) return;
+    if (submissionLock.current) return;
+    submissionLock.current = true;
     try {
       await request.mutateAsync({ complaintId, message: normalizedRequest });
       setRequestMessage('');
       setConfirmRequest(false);
     } catch {
       setConfirmRequest(false);
+    } finally {
+      submissionLock.current = false;
     }
   }
 
