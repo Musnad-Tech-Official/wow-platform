@@ -61,3 +61,29 @@ Direct postflight read-only Development reconciliation: zero active viewer/revie
 - AUD-039/041/061/062/063: all-screen reference comparison, responsive RTL/themes, keyboard/focus and accessibility checks beyond covered previews.
 - AUD-059: actual OAuth/provider recovery/linking and subject continuity; historical credential scan/containment evidence still requires verification. Physical Android/iOS device testing remains distinct from JS exports.
 - Stage 7 and 8 remain unopened for release; no deployment or production write. Further protected dispatch requires the existing main-only authorization and independent bounded restoration, not a weakened guard. No replay of the completed lifecycle/privacy mutation scopes without fresh baseline and explicit fixture reconciliation.
+
+## WOW-BATCH-01 functional acceptance crosswalk — 2026-12-11
+
+APR-013 / DEC-015; ACES V4. Owner-authorized roadmap in canonical Drive WOW-QA-001. This is an evidence index, not a second requirements authority or blanket acceptance. Main baseline a58fa66228f8713a5eaac2dd7cf8bca1c5ecc3b1. All 13 requirements reviewed against existing scope; partial means at least one acceptance dimension remains. Evidence from older commits is scoped and needs impact-based regression.
+
+| Requirement | Existing observed evidence | Outstanding functional acceptance |
+|---|---|---|
+| FR-001 / W01 | Signed public discovery 5 checks, lifecycle public offer/business/media and pause hiding | actual search/filter and details, empty/error/expiry cases in browser and affected regression |
+| FR-002 / W02 | Signed favorites 9 checks with cleanup, signed Customer SPA, historical OTP/account switch | complete saved-business/offer UI positive/negative and account-switch regression on exact current candidate |
+| FR-003 / W03 | Lifecycle signed fresh business/primary branch/representative/evidence upload/submit/approval; rollback draft cases | actual onboarding/resume and invalid/duplicate/concurrent UI/API cases, resubmit/rejection |
+| FR-004 / W03 | Signed fresh business image/profile approval/pause; SQL profile/branch/revision/media regression | signed revision rejection, branch pause/resume and UI roundtrip |
+| FR-005 / W04 | Signed offer idempotency, proof, media, submit/approve, visibility; SQL 56 lifecycle +34 media cases | signed rejected/needs-info/resubmit, all kinds/branch scope, editor positive UI and concurrency |
+| FR-006 / W05 | Signed six-group role isolation incl. revoked/zero/unassigned branch; rollback employee lifecycle | signed owner grant/update/revoke UI/API and post-revocation session |
+| FR-007 / W05 | Signed trial before-offer denial/idempotency/exact 30 days; SQL paid and entitlement cases | signed paid request, manual payment verification/rejection, agreement and actual approved terms |
+| FR-008 / W06 | Signed independent initial approval, stale review denial, evidence downloads and viewer denial; rollback branch/profile/billing | positive signed branch/revision decisions, billing/agreement and superadmin scope |
+| FR-009 / W07 | Signed offer approval/category assignment/public visibility and private-proof denial; SQL rejection/needs-info | signed category administration, rejected/needs-info offer and UI review |
+| FR-010 / W08 | Signed complaint detail preflight, Merchant SPA, six-group isolation/redaction and physical Storage; historical SQL W08 | signed positive rating, complaint intake/reply/request/moderation and lifecycle UI |
+| FR-011 / privacy | Signed 36/36 privacy role/intake/status/idempotency; SQL 22/22 | actual customer/admin privacy UI, legal/retention decisions outside routine functional closure |
+| FR-012 / W09 | Three authenticated SPA sub-scopes, main public CI 7/7, Merchant candidate 49/49 | signed navigation/recovery/cache regressions; device/OAuth/visual/assistive gates assigned to 02/04 |
+| FR-013 / W00 | 7/7 catalog per prior evidence, six RPC groups, 122 Storage checks (failed enclosing run), scoped lifecycle/privacy | remaining authorization cases accompanying uncovered workflows; incident/security/recovery gates in 03/06 |
+
+Evidence: [signed Customer/SPA/Storage subscopes](https://github.com/Musnad-Tech-Official/wow-platform/actions/runs/47708100881/job/146275090569) (overall failed RPC); [RPC](https://github.com/Musnad-Tech-Official/wow-platform/actions/runs/47717290285/job/147020396910); [privacy](https://github.com/Musnad-Tech-Official/wow-platform/actions/runs/47937126155/job/147041661522); [lifecycle](https://github.com/Musnad-Tech-Official/wow-platform/actions/runs/47982955459/job/147871060266); [current main](https://github.com/Musnad-Tech-Official/wow-platform/actions/runs/48200043101); [Merchant 49 checks](https://github.com/Musnad-Tech-Official/wow-platform/actions/runs/48193218065). The privacy retained-request description above is the run's terminal projection only; canonical QA records document subsequent exact cleanup of four synthetic requests/eight events. Do not infer present fixture state or rerun a mutation suite without fresh scoped inventory.
+
+PR #121 superseded: compared all changes in the sole test file; complete diagnostic/bootstrap block (4,071 characters) byte-identical in main. Closed unmerged, keeping subsequent main improvements. Historical timeout root cause remains unconfirmed.
+
+Next verification: distinguish signed/API gaps from public preview regressions; do not repeat accepted lifecycle/privacy scopes blindly. Existing protected first dispatch requires qualified operator capability; no public secrets, permission changes or fixture activation in this docs-only candidate. No production action. Stage 6 remains OPEN.
