@@ -460,3 +460,36 @@ test('AUD-027/044: draft identity survives retries, partial failures and resets 
  identity.reset();assert.equal(identity.offerId(),null);assert.equal(identity.versionId(),null);
  assert.equal(identity.requestId(generate),'2');assert.equal(existing.offerId(),'existing');
 });
+
+
+test('WOW-BATCH-01: saved offer benefit survives reopening and the next draft save', () => {
+  const state = read('apps/merchant/src/features/offers/context/OfferEditorContext.tsx');
+  const match = state.match(/const v = versionDetails\.version;\s*setDraft\(\(prev\) => \(\{([\s\S]*?)\}\)\);/);
+  assert(match, 'Locate the actual server-version hydration mapping');
+  const ts = require(require.resolve('typescript', { paths: [resolve(repoRoot, 'apps/merchant')] }));
+  const source = 'exports.hydrate = (prev, v, versionDetails) => ({' + match[1] + '});';
+  const h = {};
+  new Function('exports', ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(h);
+  for (const benefit of ['discount', 'bundle', 'gift']) {
+    const restored = h.hydrate({ benefitType: 'discount', selectedBranchIds: [] }, { benefit_details: benefit }, { branches: [] });
+    assert.equal(restored.benefitType, benefit, 'Persisted benefit must survive reopen: ' + benefit);
+  }
+  for (const legacy of [null, 'legacy note']) {
+    const restored = h.hydrate({ benefitType: 'gift', selectedBranchIds: [] }, { benefit_details: legacy }, { branches: [] });
+    assert.equal(restored.benefitType, 'gift', 'Unsupported legacy value must not become an arbitrary choice');
+  }
+  assert.match(state, /benefit_details: draft\.benefitType/);
+});
+
+test('WOW-BATCH-01: review category never invents a real merchant category', () => {
+  const state = read('apps/merchant/src/features/offers/components/OfferReviewScreen.tsx');
+  const match = state.match(/const categoryDisplayName = ([\s\S]*?);/);
+  assert(match, 'Locate the actual review label expression');
+  const label = new Function('selectedCategory', 'isSyntheticPreview', 'draft', 'categoriesLoading', 'return (' + match[1] + ');');
+  assert.equal(label({ name_ar: 'مطاعم' }, false, { categoryId: 'known' }, false), 'مطاعم');
+  assert.equal(label(null, false, { categoryId: null }, false), 'لم تُحدد الفئة');
+  assert.equal(label(null, false, { categoryId: 'known' }, true), 'جارٍ تحميل الفئة...');
+  assert.equal(label(null, false, { categoryId: 'known' }, false), 'تعذر التحقق من الفئة');
+  assert.equal(label(null, false, { categoryId: 'cat-electronics-uuid' }, false), 'تعذر التحقق من الفئة');
+  assert.equal(label(null, true, { categoryId: 'cat-electronics-uuid' }, false), 'إلكترونيات ومستلزمات');
+});
