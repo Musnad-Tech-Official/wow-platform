@@ -3,7 +3,7 @@ import { View, TextInput } from 'react-native';
 import { AppButton, AppText } from '@wow/ui';
 import { useWowColors } from '@wow/theme';
 import { useOfferEditor } from '../context/OfferEditorContext';
-import { offerItemError } from '../offer-item-fields';
+import { normalizeOfferDecimalInput, offerItemError } from '../offer-item-fields';
 
 export function OfferItemsEditor() {
   const colors = useWowColors();
@@ -14,7 +14,7 @@ export function OfferItemsEditor() {
   const field = (label: string, value: string, change: (value: string) => void, maxLength: number, decimal = false) => (
     <View className="gap-1">
       <AppText variant="label" className="text-right">{label}</AppText>
-      <TextInput accessibilityLabel={label} value={value} onChangeText={change} editable={!disabled}
+      <TextInput accessibilityLabel={label} value={value} onChangeText={text=>change(decimal ? normalizeOfferDecimalInput(text) : text)} editable={!disabled}
         maxLength={maxLength} keyboardType={decimal ? 'decimal-pad' : 'default'}
         textAlign="right" className="min-h-[48px] rounded-xl border border-border px-3 py-2 font-tajawal-medium text-foreground"
         style={{ color: colors.foreground }} />
