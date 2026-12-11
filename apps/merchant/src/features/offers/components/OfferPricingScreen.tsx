@@ -7,6 +7,7 @@ import { useWowColors, useTheme } from '@wow/theme';
 import { wowIllustrations } from '@wow/assets';
 import { MerchantScaffold } from '../../navigation/MerchantScaffold';
 import { useOfferEditor } from '../context/OfferEditorContext';
+import { normalizeOfferDecimalInput } from '../offer-item-fields';
 import { OfferEditorStepper } from './OfferEditorStepper';
 import { OfferBusinessConflictModal } from './OfferBusinessConflictModal';
 
@@ -149,11 +150,7 @@ export function OfferPricingScreen() {
           >
             <TextInput
               value={draft.finalPrice}
-              onChangeText={(text) => {
-                // Keep only numeric input or single decimal point
-                const clean = text.replace(/[^0-9.]/g, '');
-                updateDraft({ finalPrice: clean });
-              }}
+              onChangeText={(text) => updateDraft({ finalPrice: normalizeOfferDecimalInput(text) })}
               keyboardType="decimal-pad"
               placeholder="المبلغ الفعلي المطلوب"
               placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
@@ -187,10 +184,7 @@ export function OfferPricingScreen() {
           >
             <TextInput
               value={draft.originalPrice}
-              onChangeText={(text) => {
-                const clean = text.replace(/[^0-9.]/g, '');
-                updateDraft({ originalPrice: clean });
-              }}
+              onChangeText={(text) => updateDraft({ originalPrice: normalizeOfferDecimalInput(text) })}
               keyboardType="decimal-pad"
               placeholder="اختياري (مثلاً: السعر المعتاد قبل الخصم)"
               placeholderTextColor={isDark ? '#71717A' : '#94A3B8'}
