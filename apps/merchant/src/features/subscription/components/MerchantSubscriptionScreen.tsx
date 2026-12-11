@@ -40,7 +40,7 @@ function MerchantSubscriptionScreenContent() {
     isSyntheticPreview,
   } = useActiveBusiness();
 
-  const { data: billing, isLoading: billingLoading, error: billingError } = useBusinessBilling(isOwner ? activeBusinessId : null);
+  const { data: billing, isLoading: billingLoading, error: billingError, refetch: refetchBilling } = useBusinessBilling(isOwner ? activeBusinessId : null);
   const { data: availablePlans = [], isLoading: plansLoading, error: plansError } = useSubscriptionPlans();
 
   const activateTrialMutation = useActivateBusinessTrial();
@@ -96,6 +96,8 @@ function MerchantSubscriptionScreenContent() {
   const [paymentRef, setPaymentRef] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const submissionStatus = useRef<'idle' | 'pending' | 'success'>('idle');
+  const acknowledgedRequest = useRef<{ id: string; code: PlanCode } | null>(null);
+  const paymentUnconfirmed = useRef(false);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -171,19 +173,47 @@ function MerchantSubscriptionScreenContent() {
         if (pendingPaid && pendingCode !== selectedPlan) {
           throw new Error('يوجد طلب باقة مدفوعة قيد المراجعة. لا يمكن تبديل باقته قبل حسم الطلب.');
         }
-        // Reuse the already-created pending subscription if a previous payment
-        // upload failed. The server also forbids duplicate pending requests.
-        const subId = pendingPaid?.id ?? await requestPaidMutation.mutateAsync({
+        // A transport failure can conceal a committed write. Reconcile an acknowledged
+        // request or uncertain payment against a fresh owner-scoped server projection.
+        let known = pendingPaid;
+        if (acknowledgedRequest.current || paymentUnconfirmed.current) {
+          const refreshed = await refetchBilling();
+          if (refreshed.isError || !refreshed.data || refreshed.data.business_id !== activeBusinessId) {
+            throw new Error('تعذر تأكيد حالة الطلب والدفعة من الخادم. لم يُرسل طلب جديد.');
+          }
+          const existing = acknowledgedRequest.current;
+          known = refreshed.data.subscriptions.find(s => s.kind === 'paid' && s.status === 'pending');
+          if (existing && (!known || known.id !== existing.id || known.plan_snapshot?.code !== existing.code)) {
+            throw new Error('تغيرت حالة الطلب السابق. أعد فتح صفحة الاشتراك للتحقق قبل الإرسال.');
+          }
+          if (known && refreshed.data.payments.some(p => p.subscription_id === known?.id && (p.status === 'submitted' || p.status === 'verified'))) {
+            paymentUnconfirmed.current = false;
+            throw new Error('تم تسجيل دفعة لهذا الطلب؛ تحقق من حالتها قبل إرسال مرجع آخر.');
+          }
+          paymentUnconfirmed.current = false;
+        }
+        if (known && known.plan_snapshot?.code !== selectedPlan) {
+          throw new Error('يوجد طلب سابق لباقة مختلفة. لا يمكن تغيير باقته.');
+        }
+        // Mark a new request uncertain before dispatch; if the RPC response is lost,
+        // a subsequent confirmation must read the current server state first.
+        paymentUnconfirmed.current = true;
+        const subId = known?.id ?? await requestPaidMutation.mutateAsync({
           businessId: activeBusinessId,
           planCode: selectedPlan,
         });
+        acknowledgedRequest.current = { id: subId, code: selectedPlan };
+        paymentUnconfirmed.current = false;
         if (paymentRef.trim()) {
+          paymentUnconfirmed.current = true;
           await submitPaymentMutation.mutateAsync({
             subscriptionId: subId,
             method: 'bank_transfer',
             reference: paymentRef.trim(),
           });
+          paymentUnconfirmed.current = false;
         }
+        acknowledgedRequest.current = null;
         setActionSuccess(paymentRef.trim()
           ? 'قُدم مرجع الدفعة للمراجعة الإدارية؛ لم يُفعّل الاشتراك بعد.'
           : 'سُجل طلب الاشتراك؛ سيبقى معلقًا حتى إتمام إجراءات الدفع والمراجعة.');
@@ -414,7 +444,7 @@ function MerchantSubscriptionScreenContent() {
               <AppText variant="heading" className="font-tajawal-bold text-base">
                 طلب تفعيل أو تجديد الاشتراك
               </AppText>
-              <Pressable onPress={() => setRequestModalOpen(false)} className="p-1">
+              <Pressable disabled={submitting || Boolean(actionSuccess)} onPress={() => setRequestModalOpen(false)} className="p-1">
                 <XCircle size={20} color={isDark ? '#A1A1AA' : '#64748B'} />
               </Pressable>
             </View>
@@ -441,8 +471,8 @@ function MerchantSubscriptionScreenContent() {
                       return (
                         <Pressable key={plan.code}
                           accessibilityRole="radio"
-                          accessibilityState={{ checked: selected, disabled: !!pendingPaid }}
-                          disabled={!!pendingPaid}
+                          accessibilityState={{ checked: selected, disabled: !!pendingPaid || submitting || Boolean(actionSuccess) }}
+                          disabled={!!pendingPaid || submitting || Boolean(actionSuccess)}
                           onPress={() => setSelectedPlan(plan.code)}
                           className="flex-1 min-w-[115px] rounded-xl border p-3 items-end"
                           style={{
@@ -469,6 +499,7 @@ function MerchantSubscriptionScreenContent() {
                   </AppText>
                   <TextInput
                     value={paymentRef}
+                    editable={!submitting && !actionSuccess}
                     onChangeText={setPaymentRef}
                     placeholder="رقم مرجع الإيداع أو الحوالة للمطابقة..."
                     placeholderTextColor={isDark ? '#71717A' : '#A1A1AA'}
@@ -517,7 +548,7 @@ function MerchantSubscriptionScreenContent() {
                   title="إلغاء"
                   variant="secondary"
                   size="lg"
-                  disabled={submitting}
+                  disabled={submitting || Boolean(actionSuccess)}
                   onPress={() => setRequestModalOpen(false)}
                 />
               </View>
