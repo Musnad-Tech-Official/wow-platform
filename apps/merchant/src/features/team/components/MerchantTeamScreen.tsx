@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Pressable, Modal, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
 import { Image } from 'expo-image';
@@ -41,6 +41,11 @@ const PREVIEW_TEAM: BusinessTeamMember[] = [
 ];
 
 export function MerchantTeamScreen() {
+  const { activeBusinessId } = useActiveBusiness();
+  return <MerchantTeamScreenContent key={activeBusinessId ?? 'no-business'} />;
+}
+
+function MerchantTeamScreenContent() {
   const colors = useWowColors();
   const { resolvedTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
@@ -61,6 +66,7 @@ export function MerchantTeamScreen() {
   const [targetMember, setTargetMember] = useState<BusinessTeamMember | null>(null);
   const [statusTab, setStatusTab] = useState<'active' | 'revoked'>('active');
   const [revoking, setRevoking] = useState(false);
+  const revokeStatus = useRef<'idle' | 'pending' | 'success'>('idle');
   const [revokeSuccess, setRevokeSuccess] = useState<string | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
 
@@ -84,6 +90,8 @@ export function MerchantTeamScreen() {
   };
 
   const handleOpenRevoke = (member: BusinessTeamMember) => {
+    if ((!isOwner && !isSyntheticPreview) || !activeBusinessId || revokeModalOpen || revokeStatus.current === 'pending' || member.role !== 'employee' || member.status !== 'active') return;
+    revokeStatus.current = 'idle';
     setTargetMember(member);
     setRevokeSuccess(null);
     setRevokeError(null);
@@ -91,13 +99,15 @@ export function MerchantTeamScreen() {
   };
 
   const handleConfirmRevoke = async () => {
-    if (!targetMember || !activeBusinessId) return;
+    if (!targetMember || !activeBusinessId || (!isOwner && !isSyntheticPreview) || !revokeModalOpen || targetMember.role !== 'employee' || targetMember.status !== 'active' || revokeStatus.current !== 'idle') return;
+    revokeStatus.current = 'pending';
     setRevoking(true);
     setRevokeSuccess(null);
     setRevokeError(null);
 
     try {
       if (isSyntheticPreview) {
+        revokeStatus.current = 'success';
         setRevokeSuccess('تم إلغاء التفويض بنجاح (معاينة)');
         setTimeout(() => setRevokeModalOpen(false), 1200);
         return;
@@ -109,11 +119,13 @@ export function MerchantTeamScreen() {
         action: 'revoke',
       });
 
+      revokeStatus.current = 'success';
       setRevokeSuccess('تم إلغاء التفويض وإيقاف صلاحيات الموظف فورياً.');
       setTimeout(() => setRevokeModalOpen(false), 1400);
     } catch (err: unknown) {
       setRevokeError(err instanceof Error ? err.message : 'تعذر إلغاء التفويض.');
     } finally {
+      if (revokeStatus.current === 'pending') revokeStatus.current = 'idle';
       setRevoking(false);
     }
   };
@@ -424,7 +436,7 @@ export function MerchantTeamScreen() {
                   title={revoking ? 'جارٍ الإلغاء...' : 'تأكيد الإلغاء'}
                   variant="danger"
                   size="md"
-                  disabled={revoking}
+                  disabled={revoking || Boolean(revokeSuccess)}
                   onPress={handleConfirmRevoke}
                 />
               </View>
@@ -434,7 +446,7 @@ export function MerchantTeamScreen() {
                   title="تراجع"
                   variant="secondary"
                   size="md"
-                  disabled={revoking}
+                  disabled={revoking || Boolean(revokeSuccess)}
                   onPress={() => setRevokeModalOpen(false)}
                 />
               </View>
