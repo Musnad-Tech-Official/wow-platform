@@ -768,9 +768,13 @@ test('PLAYWRIGHT FUNCTIONAL: offer editor validates and preserves draft across a
       const price = page.getByPlaceholder('المبلغ الفعلي المطلوب');
       const reference = page.getByPlaceholder('اختياري (مثلاً: السعر المعتاد قبل الخصم)');
       await price.fill('1e999');
+      assert.equal(await price.inputValue(),'1e999','invalid amount must not silently become another amount');
       const nextBranches = next('التالي: الانتقال إلى الفروع والمدة');
       assert.equal(await nextBranches.isDisabled(), true, 'nonfinite price must block progression');
-      await price.fill('12000');
+      await price.fill('-12000');
+      assert.equal(await nextBranches.isDisabled(),true,'negative amount must not become positive');
+      await price.fill('١٢٠٠٠');
+      assert.equal(await price.inputValue(),'12000','Arabic numeral input must preserve its value');
       await reference.fill('10000');
       assert.equal(await nextBranches.isDisabled(), true, 'reference below final price must block progression');
       await reference.fill('15000');
