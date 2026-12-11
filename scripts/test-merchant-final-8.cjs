@@ -383,7 +383,11 @@ test('FINAL-8 BILLING: no fabricated real plan options or duplicate pending requ
   const src = read('apps/merchant/src/features/subscription/components/MerchantSubscriptionScreen.tsx');
   assert(src.includes('useSubscriptionPlans()'));
   assert(src.includes('availablePlans.map'));
-  assert(src.includes('pendingPaid?.id ?? await requestPaidMutation.mutateAsync'));
+  assert(src.includes('let known = pendingPaid;'));
+  assert(src.includes('known = refreshed.data.subscriptions.find'));
+  assert(src.includes('known?.id ?? await requestPaidMutation.mutateAsync'));
+  assert(src.includes('refreshed.data.business_id !== activeBusinessId'));
+  assert(src.includes('const refreshed = await refetchBilling()'));
   assert(src.includes('paymentAlreadySubmitted'));
 });
 
