@@ -184,7 +184,8 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
   const rpcOnly = scope === 'rpc';
   const privacyOnly = scope === 'privacy';
   const lifecycleOnly = scope === 'lifecycle';
-  const authOnly = rpcOnly || privacyOnly || lifecycleOnly;
+  const w08Only = scope === 'w08';
+  const authOnly = rpcOnly || privacyOnly || lifecycleOnly || w08Only;
   console.log('Acceptance scope: ' + (authOnly ? scope + '-only' : 'full'));
   console.log('PASS: protected configuration shape');
   phase = 'local web servers';
@@ -210,7 +211,7 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
   const sessions = {};
   const sessionList = [];
   try {
-    const sessionRoles = privacyOnly ? ['custA','custB','admViewer','admReviewer','admConflict','userSuspended'] : lifecycleOnly ? ['owner','nonowner','admViewer','admReviewer','custA'] : REQUIRED_ROLES;
+    const sessionRoles = privacyOnly ? ['custA','custB','admViewer','admReviewer','admConflict','userSuspended'] : w08Only ? ['owner','nonowner','admViewer','admReviewer','custA','custB'] : lifecycleOnly ? ['owner','nonowner','admViewer','admReviewer','custA'] : REQUIRED_ROLES;
     for (const roleKey of sessionRoles) {
       phase = 'sign-in ' + roleKey;
       const { email, userId } = roles[roleKey];
@@ -271,12 +272,13 @@ test('Stage 6 Batch 1 extended signed Development checks', { timeout: 900000 }, 
       return;
     }
 
-    if (lifecycleOnly) {
+    if (lifecycleOnly || w08Only) {
       phase = 'positive lifecycle';
-      const result = await runObservedLifecycle({roles, fixtures, rpcResult, requestStorage, project:supabase, probeNamespace,
+      const result = await runObservedLifecycle({roles, fixtures, rpcResult, requestStorage, project:supabase, probeNamespace, extension:w08Only?'w08':null,
         download: url => fetch(url, {cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)}),
         setPhase: value => { phase = value; }, log: message => console.log(message)});
       console.log('PASS: signed positive lifecycle checks=' + result.passed.length);
+      if (w08Only) console.log('PASS: signed W08 checks=' + result.w08.passed.length);
       return;
     }
 
