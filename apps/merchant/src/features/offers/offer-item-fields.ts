@@ -1,5 +1,10 @@
 import type { OfferDraftItem, OfferKind } from '@wow/api';
 
+/** Translate numeral glyphs, never delete a sign, exponent or other invalid input. */
+export function normalizeOfferDecimalInput(value: string): string {
+  return value.replace(/[٠-٩۰-۹]/g, digit => String(digit.charCodeAt(0) - (digit >= '۰' ? 0x06f0 : 0x0660))).replace(/٫/g, '.');
+}
+
 /** Match the actual PostgreSQL numeric(14,2) and numeric(12,3) domains.
  * Avoid NaN/Infinity becoming null in JSON or implicit server rounding.
  */
