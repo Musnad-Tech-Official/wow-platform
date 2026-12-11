@@ -117,3 +117,22 @@ for(const [status,code] of [[409,'40001'],[400,'PT409']]){
   await assert.rejects(runObservedLifecycle({...m.args,rpcResult}),/initial-review failed/);assert.equal(m.state.paused,true);assert.equal(m.state.trial,false);
  });
 }
+
+
+test('W08 extension requires a distinct second customer before lifecycle creates any fixture',async()=>{
+ const m=model();await assert.rejects(runObservedLifecycle({...m.args,extension:'w08'}),/configuration failed/);
+ assert.equal(m.calls.length,0);
+});
+test('unknown lifecycle extension fails closed',async()=>{
+ const m=model();await assert.rejects(runObservedLifecycle({...m.args,extension:'unknown'}),/configuration failed/);
+ assert.equal(m.calls.length,0);
+});
+test('W08 extension failure still pauses exact fresh lifecycle business',async()=>{
+ const m=model(),extraRoles={...roles,custB:{userId:'user_TestcustB'}};
+ // Existing lifecycle model lacks the W08-specific fresh business_id public projection.
+ await assert.rejects(runObservedLifecycle({...m.args,roles:extraRoles,extension:'w08'}),/fresh-tagged-business-and-offer failed/);
+ assert.equal(m.state.paused,true);
+ assert.equal(m.calls.filter(([,f])=>f==='wow_set_business_pause').length,1);
+ assert.ok(!m.calls.some(([,f])=>f==='wow_rate_offer'));
+});
+require('./test-stage6-w08-positive-harness.cjs');
