@@ -417,3 +417,5 @@ test('Merchant detail title assertion is strict and scoped, rejecting absent, hi
 require('./test-stage6-customer-acceptance-harness.cjs');
 
 require('./test-stage6-rpc-focus-harness.cjs');
+
+require('./test-stage6-team-positive-harness.cjs');
