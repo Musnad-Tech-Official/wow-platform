@@ -307,7 +307,7 @@ test('BATCH-02: Navigation waits for saved draft and shared state survives route
   const state = read('apps/merchant/src/features/offers/context/OfferEditorContext.tsx');
   assert(state.includes('useGlobalSearchParams'), 'Shared layout must read current route params');
   assert(state.includes('await saveDraftMutation.mutateAsync'), 'Draft persistence must be awaited');
-  assert(state.includes('documents: draft.evidenceFile?.isUploaded'), 'Evidence removal must persist as empty list');
+  assert(state.includes('documents: buildEditorEvidenceDocuments(draft.evidenceFile, originalPrimary, draft.additionalEvidenceDocuments)'), 'Preserve additional documents unless explicitly removed');
   assert(!state.includes('if (payload.branches.length > 0)'), 'Partial drafts must be stored without branches');
 
   for (const screen of ['OfferDefinitionScreen','OfferPricingScreen','OfferBranchesScreen','OfferEvidenceScreen']) {
@@ -492,4 +492,58 @@ test('WOW-BATCH-01: review category never invents a real merchant category', () 
   assert.equal(label(null, false, { categoryId: 'known' }, false), 'تعذر التحقق من الفئة');
   assert.equal(label(null, false, { categoryId: 'cat-electronics-uuid' }, false), 'تعذر التحقق من الفئة');
   assert.equal(label(null, true, { categoryId: 'cat-electronics-uuid' }, false), 'إلكترونيات ومستلزمات');
+});
+
+
+test('WOW-BATCH-01: editor preserves structured items and additional private evidence', () => {
+  const state = read('apps/merchant/src/features/offers/context/OfferEditorContext.tsx');
+  const start = state.indexOf('export function retainedOfferItems(');
+  const end = state.indexOf('export function OfferEditorProvider(', start);
+  assert(start >= 0 && end > start);
+  const ts = require(require.resolve('typescript', { paths: [resolve(repoRoot, 'apps/merchant')] }));
+  const h = {};
+  new Function('exports', ts.transpileModule(state.slice(start, end), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText)(h);
+  const version = { title: 'Bundle', description: 'Bundle description', offer_kind: 'bundle', original_price: 100 };
+  const simple = { item_type: 'product', name: 'Bundle', description: 'Bundle description',
+    quantity: 1, unit: 'piece', reference_value: 100, brand: null, model: null, attributes: [] };
+  assert.equal(h.retainedOfferItems({ version, items: [simple] }), null, 'Generated simple item stays editable via form fields');
+  const product = { ...simple, name: 'Product', brand: 'Brand', model: 'Model', quantity: '2.5',
+    attributes: [{ id: 'attribute', name: 'Size', value: 'L', sort_order: 0 }] };
+  const service = { ...simple, item_type: 'service', name: 'Service', unit: 'hour', quantity: 3 };
+  const retained = h.retainedOfferItems({ version, items: [product, service] });
+  assert.equal(retained.length, 2);
+  assert.deepEqual(retained[0].attributes, [{ name: 'Size', value: 'L' }]);
+  assert.equal(retained[0].brand, 'Brand'); assert.equal(retained[0].model, 'Model');
+  assert.equal(retained[0].quantity, '2.5'); assert.equal(retained[1].unit, 'hour');
+  assert.equal(h.retainedOfferItems({ version, items: [product] })[0].brand, 'Brand');
+  assert.equal(h.retainedOfferItems({ version, items: [] }), null);
+  const primary = { storageKey: 'first', name: 'proof.pdf', size: 100, mimeType: 'application/pdf', isPrimaryRequirement: false };
+  const extra = { storageKey: 'second', name: 'extra.png', size: 200, mimeType: 'image/png', isPrimaryRequirement: true };
+  assert.deepEqual(h.buildEditorEvidenceDocuments({ ...primary, isUploaded: true }, primary, [extra]), [primary, extra]);
+  assert.deepEqual(h.buildEditorEvidenceDocuments(null, primary, [extra]), [extra]);
+  assert.deepEqual(h.buildEditorEvidenceDocuments(null, primary, []), []);
+  const replacement = { ...primary, storageKey: 'new', isUploaded: true };
+  assert.deepEqual(h.buildEditorEvidenceDocuments(replacement, primary, [extra]), [
+    { ...primary, storageKey: 'new', isPrimaryRequirement: true }, extra,
+  ]);
+  assert.match(state, /items: retainedItems \?\? \[/);
+  assert.match(state, /additionalEvidenceDocuments: evidenceDocs\.filter/);
+  assert.match(state, /selectedBranchIds: versionDetails\.branches\.map/);
+});
+
+test('WOW-BATCH-01: existing draft edits and writes fail closed until exact scope and evidence are loaded', () => {
+  const state = read('apps/merchant/src/features/offers/context/OfferEditorContext.tsx');
+  assert.match(state, /useState\(!isSyntheticPreview && Boolean\(currentOfferId\)\)/);
+  assert.match(state, /versionDetails\.version\.offer_id === currentOfferId/);
+  assert.match(state, /versionDetails\.version\.business_id === draftBusinessId/);
+  assert.match(state, /emptyVersionOfferQuery\.data\?\.some\(offer => offer\.id === currentOfferId && offer\.business_id === draftBusinessId\)/);
+  assert.match(state, /evidenceQuery\.isSuccess && !evidenceQuery\.isFetching && initialScopeReady/);
+  assert.match(state, /if \(initialHydration && initialLoadReady\) setInitialHydration\(false\)/);
+  assert.match(state, /if \(initialHydration \|\| operationGate\.current\(\) === 'save'/);
+  assert.match(state, /if \(initialHydration\) \{\s*setActionFeedback/);
+  assert.match(state, /\{initialHydration \? \(/);
+  assert.match(state, /<DataState/);
+  assert.match(state, /setInitialHydration\(false\);\s*setSyncedVersionId\(null\);\s*setSyncedEvidenceOfferId\(null\);\s*setRetainedItems\(null\)/);
 });
