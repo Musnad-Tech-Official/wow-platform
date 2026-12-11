@@ -50,9 +50,11 @@ async function runObservedTeam({project,roles,fixtures,probeNamespace,businessId
   check('fresh-team-empty',ok(before)&&Array.isArray(before.data)&&before.data.every(x=>x.role==='owner'&&x.user_id===roles.owner.userId)&&targetRows(before).length===0);
   check('revoked-actor-no-fresh-access',noAccess(await scope('empRevoked')));
   check('pregrant-draft-denied',deny(await call('empRevoked','wow_create_offer_once',createArgs())));
+  // Even a negative grant probe can unexpectedly commit. Reconcile in finally.
+  attempted=true;
   check('foreign-grant-denied',deny(await call('nonowner','wow_set_employee_access',grantArgs('grant',permissions(true,true),[branchId]))));
   check('owner-cross-branch-denied',deny(await call('owner','wow_set_employee_access',grantArgs('grant',permissions(true,true),[fixtures.brA1]))));
-  mark('grant-exact-branch');attempted=true;
+  mark('grant-exact-branch');
   const memberId=getId(await call('owner','wow_set_employee_access',grantArgs('grant',permissions(true,true),[branchId])));
   const granted=targetRows(await list());
   check('grant-exact-branch',granted.length===1&&memberMatches(granted[0],memberId,'active',permissions(true,true),[branchId]));
