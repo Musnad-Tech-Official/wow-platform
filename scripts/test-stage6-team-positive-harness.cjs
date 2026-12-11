@@ -45,7 +45,7 @@ function model(){
 }
 test('Team signed-scope model: grant, create/save, monitor, zero permissions and revoke exact new member',async()=>{
  const m=model(),r=await runObservedTeam(m.args);
- assert.equal(r.passed.length,29);
+ assert.equal(r.passed.length,30);
  assert.equal(new Set(r.passed).size,r.passed.length);
  assert.equal(m.state.member.status,'revoked');assert.deepEqual(m.state.member.branch_ids,[]);
  assert.equal(m.state.member.can_draft,false);assert.equal(m.drafts.size,1);assert.equal(m.state.saves,2);
