@@ -86,7 +86,7 @@ function model(){
 }
 test('W08 fresh positive model verifies rating idempotency, private evidence, concurrent requests and closure',async()=>{
  const m=model(),r=await runObservedW08(m.args);
- assert.equal(r.passed.length,43);
+ assert.equal(r.passed.length,46);
  assert.equal(new Set(r.passed).size,r.passed.length);
  assert.equal(m.state.complaint.status,'closed');assert.equal(m.files.size,2);
  assert.equal(m.ratings.custA.moderation_status,'normal');assert.equal(m.ratings.custB.experience_stars,null);
