@@ -547,3 +547,53 @@ test('WOW-BATCH-01: existing draft edits and writes fail closed until exact scop
   assert.match(state, /<DataState/);
   assert.match(state, /setInitialHydration\(false\);\s*setSyncedVersionId\(null\);\s*setSyncedEvidenceOfferId\(null\);\s*setRetainedItems\(null\)/);
 });
+
+
+test('WOW-BATCH-01: structured offer items obey deployed numeric and field limits without losing full offer description', () => {
+  const source=read('apps/merchant/src/features/offers/offer-item-fields.ts');
+  const ts=require(require.resolve('typescript',{paths:[resolve(repoRoot,'apps/merchant')]}));
+  const h={};
+  new Function('exports',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(h);
+  for(const v of ['0','1','999999999999.99','001.20','']) assert.equal(h.validOfferDecimal(v,2),true,v);
+  for(const v of ['Infinity','NaN','1e999','-1','1.001','1000000000000','0x10']) assert.equal(h.validOfferDecimal(v,2),false,v);
+  for(const v of ['0','0.000','', '1000000000','1.0001','1e3'])assert.equal(h.validOfferDecimal(v,3,true),false,v);
+  for(const v of ['0.001','1.25','999999999.999'])assert.equal(h.validOfferDecimal(v,3,true),true,v);
+  const text='a'.repeat(3500);
+  const generated=h.defaultOfferItem('service','Service title',text,'100.20');
+  assert.equal(generated.description.length,2000);
+  assert.equal(text.length,3500);
+  assert.equal(generated.reference_value,'100.20');
+  assert.equal(generated.item_type,'service');
+  const first={...generated,brand:'Brand',model:'Model',quantity:'2.125',unit:'hour',attributes:[{name:'Size',value:'L'}]};
+  const second={...h.newOfferItem('bundle'),name:'Product A'};
+  assert.equal(h.offerItemError([first,second]),null);
+  for(const items of [[],Array(51).fill(first),[{...first,name:'x'}],[{...first,quantity:'0'}],[{...first,unit:''}],[{...first,reference_value:'NaN'}],[{...first,description:'a'.repeat(2001)}],[{...first,attributes:Array(21).fill({name:'x',value:'y'})}],[{...first,attributes:[{name:'',value:'x'}]}]]) assert.ok(h.offerItemError(items));
+  assert.equal(h.offerItemError(null),null);
+  const state=read('apps/merchant/src/features/offers/context/OfferEditorContext.tsx');
+  assert.match(state,/description: draft\.description\.trim\(\) \|\| null/);
+  assert.match(state,/items: retainedItems \?\? \[defaultOfferItem/);
+  assert.match(state,/offerItemError\(retainedItems\)/);
+  assert.match(state,/is_clearance: draft\.offerKind === 'clearance' \|\| draft\.isClearance/);
+});
+
+test('WOW-BATCH-01: item tail deletion cannot shift attached media or act on unknown persisted scope', () => {
+  const source=read('apps/merchant/src/features/offers/offer-item-fields.ts');
+  const ts=require(require.resolve('typescript',{paths:[resolve(repoRoot,'apps/merchant')]}));
+  const h={};
+  new Function('exports',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(h);
+  const items=[{id:'first',sort_order:0},{id:'second',sort_order:1}];
+  const media=[{offer_item_id:'second'}];
+  assert.equal(h.mayRemoveLastOfferItem(1,null,false,[],[]),false);
+  assert.equal(h.mayRemoveLastOfferItem(2,null,false,[],[]),true);
+  assert.equal(h.mayRemoveLastOfferItem(2,'offer',false,items,[]),false);
+  assert.equal(h.mayRemoveLastOfferItem(2,'offer',true,items,media),false);
+  assert.equal(h.mayRemoveLastOfferItem(3,'offer',true,items,media),true);
+  assert.equal(h.mayRemoveLastOfferItem(2,'offer',true,items,[{offer_item_id:'first'}]),true);
+  assert.equal(h.mayRemoveLastOfferItem(2,'offer',true,[{id:'second',sort_order:1}],[]),false);
+  const state=read('apps/merchant/src/features/offers/context/OfferEditorContext.tsx');
+  assert.match(state,/setRetainedItems\(prev => prev && mayRemoveLastOfferItem\(prev\.length/);
+  assert.match(state,/prev\.slice\(0, -1\)/);
+  const ui=read('apps/merchant/src/features/offers/components/OfferDefinitionScreen.tsx');
+  assert.match(ui,/\{ kind: 'clearance', label: 'تصفية'/);
+  assert.match(ui,/<OfferItemsEditor \/>/);
+});
