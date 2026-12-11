@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Pressable, Modal, TextInput, ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import { Image } from 'expo-image';
@@ -85,6 +85,7 @@ function MerchantAccountScreenContent() {
   const [draftCover, setDraftCover] = useState<ProfileImageSelection | null>(null);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [submittingRev, setSubmittingRev] = useState(false);
+  const submissionStatus = useRef<'idle' | 'pending' | 'success'>('idle');
   const [revSuccessMsg, setRevSuccessMsg] = useState<string | null>(null);
   const [revErrorMsg, setRevErrorMsg] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -115,6 +116,8 @@ function MerchantAccountScreenContent() {
   };
 
   const handleOpenEdit = () => {
+    if (!isOwner || submittingRev || editModalOpen || submissionStatus.current === 'pending') return;
+    submissionStatus.current = 'idle';
     setDraftDesc(activeBusiness?.description || '');
     setDraftPhone(activeBusiness?.contact_phone || '');
     setDraftLogo(null);
@@ -125,12 +128,14 @@ function MerchantAccountScreenContent() {
   };
 
   const handleSubmitRevision = async () => {
-    if (!activeBusinessId) return;
+    if (!activeBusinessId || !isOwner || submittingRev || submissionStatus.current !== 'idle') return;
+    submissionStatus.current = 'pending';
     setSubmittingRev(true);
     setRevSuccessMsg(null);
     setRevErrorMsg(null);
     try {
       if (isSyntheticPreview) {
+        submissionStatus.current = 'success';
         setRevSuccessMsg('تم تقديم مقترح التعديل بنجاح للمراجعة الإدارية (معاينة)');
         setTimeout(() => setEditModalOpen(false), 1200);
         return;
@@ -162,11 +167,13 @@ function MerchantAccountScreenContent() {
       }
       setUploadingMedia(false);
       await submitRevisionMutation.mutateAsync({ businessId: activeBusinessId, patch });
+      submissionStatus.current = 'success';
       setRevSuccessMsg('تم تقديم مقترح التعديل بنجاح، وستظل النسخة المعتمدة ظاهرة حتى الموافقة.');
       setTimeout(() => setEditModalOpen(false), 1500);
     } catch (err: unknown) {
       setRevErrorMsg(err instanceof Error ? err.message : 'تعذر تقديم طلب التعديل.');
     } finally {
+      if (submissionStatus.current === 'pending') submissionStatus.current = 'idle';
       setUploadingMedia(false);
       setSubmittingRev(false);
     }
@@ -592,7 +599,7 @@ function MerchantAccountScreenContent() {
                   title={submittingRev ? (uploadingMedia ? 'جارٍ رفع الصور...' : 'جارٍ إرسال الطلب...') : 'إرسال للمراجعة'}
                   variant="primary"
                   size="lg"
-                  disabled={submittingRev}
+                  disabled={submittingRev || Boolean(revSuccessMsg)}
                   onPress={handleSubmitRevision}
                 />
               </View>
