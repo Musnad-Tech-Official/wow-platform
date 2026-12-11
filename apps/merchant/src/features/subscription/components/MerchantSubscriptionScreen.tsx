@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useSubscriptionClock } from '../use-subscription-clock';
 import { View, Pressable, Modal, TextInput } from 'react-native';
 import { router } from 'expo-router';
@@ -95,6 +95,7 @@ function MerchantSubscriptionScreenContent() {
   }
   const [paymentRef, setPaymentRef] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submissionStatus = useRef<'idle' | 'pending' | 'success'>('idle');
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -122,7 +123,8 @@ function MerchantSubscriptionScreenContent() {
   };
 
   const handleOpenAction = () => {
-    if (!isOwner || submitting) return;
+    if (!isOwner || submitting || requestModalOpen || submissionStatus.current === 'pending') return;
+    submissionStatus.current = 'idle';
     const pendingCode = pendingPaid?.plan_snapshot?.code;
     if (pendingCode === 'BASIC' || pendingCode === 'ADVANCED') {
       setSelectedPlan(pendingCode);
@@ -135,7 +137,7 @@ function MerchantSubscriptionScreenContent() {
   };
 
   const handleExecuteAction = async () => {
-    if (submitting || !isOwner || !activeBusinessId) return;
+    if (submitting || submissionStatus.current !== 'idle' || !isOwner || !activeBusinessId) return;
     if (!isSyntheticPreview && (billingLoading || billingError || !billing)) {
       setActionError('تعذر تأكيد حالة الاستحقاق. أعد تحميل بيانات النشاط قبل الإرسال.');
       return;
@@ -144,12 +146,14 @@ function MerchantSubscriptionScreenContent() {
       setActionError('الباقة المختارة غير متاحة أو لم تعتمد الإدارة بياناتها بعد.');
       return;
     }
+    submissionStatus.current = 'pending';
     setSubmitting(true);
     setActionSuccess(null);
     setActionError(null);
 
     try {
       if (isSyntheticPreview) {
+        submissionStatus.current = 'success';
         setActionSuccess('تم تسجيل طلب الاشتراك بنجاح (معاينة)');
         setTimeout(() => setRequestModalOpen(false), 1200);
         return;
@@ -185,10 +189,12 @@ function MerchantSubscriptionScreenContent() {
           : 'سُجل طلب الاشتراك؛ سيبقى معلقًا حتى إتمام إجراءات الدفع والمراجعة.');
       }
 
+      submissionStatus.current = 'success';
       setTimeout(() => setRequestModalOpen(false), 1500);
     } catch (err: unknown) {
       setActionError(err instanceof Error ? err.message : 'تعذر إتمام طلب الاشتراك.');
     } finally {
+      if (submissionStatus.current === 'pending') submissionStatus.current = 'idle';
       setSubmitting(false);
     }
   };
@@ -501,7 +507,7 @@ function MerchantSubscriptionScreenContent() {
                   title={submitting ? 'جارٍ المعالجة...' : !hasTrial ? 'بدء الفترة التجريبية' : 'إرسال الطلب'}
                   variant="primary"
                   size="lg"
-                  disabled={submitting || (!isSyntheticPreview && !!hasTrial && (!planOptions.length || paymentAlreadySubmitted))}
+                  disabled={submitting || Boolean(actionSuccess) || (!isSyntheticPreview && !!hasTrial && (!planOptions.length || paymentAlreadySubmitted))}
                   onPress={handleExecuteAction}
                 />
               </View>

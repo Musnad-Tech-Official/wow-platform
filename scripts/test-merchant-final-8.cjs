@@ -482,3 +482,72 @@ test('WOW-BATCH-01: merchant reply prevents duplicate upload and consumes only t
   await make('request-3', { preview: true })();
   assert.equal(calls.length, 6, 'Invalid and preview submissions do not write');
 });
+
+
+test('WOW-BATCH-01: merchant team, billing and profile writes lock synchronous duplicate submissions', async () => {
+  const paths = [
+    ['team/components/MerchantTeamEditorScreen.tsx', 'handleSave', ['grant']],
+    ['subscription/components/MerchantSubscriptionScreen.tsx', 'handleExecuteAction', ['subscription', 'payment']],
+    ['account/components/MerchantAccountScreen.tsx', 'handleSubmitRevision', ['logo', 'revision']],
+  ];
+  const ts = require(require.resolve('typescript', { paths: [resolve(repoRoot, 'apps/merchant')] }));
+  const noop = () => {};
+  for (const [index, [path, handler, expected]] of paths.entries()) {
+    const source = read('apps/merchant/src/features/' + path);
+    const start = source.indexOf('  const ' + handler + ' = async () => {');
+    const end = source.indexOf('\n  };', start) + 5;
+    assert(start >= 0 && end > start, 'Locate actual handler: ' + handler);
+    assert.match(source, /const submissionStatus = useRef</);
+    const compiled = ts.transpileModule(source.slice(start, end), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const calls = [];
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const lock = { current: 'idle' };
+    let fail = false;
+    const mut = (name, result) => ({ mutateAsync: async () => {
+      calls.push(name);
+      await pending;
+      if (fail) throw Error('synthetic failure');
+      return result;
+    } });
+    const args = [
+      { saving: false, isEditMode: false, initialMember: null, employeeIdentifier: 'user_test',
+        isSyntheticPreview: false, selectedBranchIds: ['b'], availableBranches: [{ id: 'b', status: 'approved' }],
+        confirmedScope: true, businessId: 'biz', setFormError: noop, setFormSuccess: noop,
+        setSaving: noop, setTimeout: noop, onBack: noop, setAccessMutation: mut('grant', 'ok'),
+        canDraft: true, canSubmit: false, canMonitor: true, canPause: false },
+      { submitting: false, isOwner: true, activeBusinessId: 'biz', isSyntheticPreview: false,
+        billingLoading: false, billingError: null, billing: {}, hasTrial: true, pendingPaid: null,
+        plansLoading: false, plansError: null, selectedPlanAvailable: true, setSubmitting: noop,
+        setActionSuccess: noop, setActionError: noop, setTimeout: noop, setRequestModalOpen: noop,
+        isPaidActive: false, activateTrialMutation: mut('trial', 'trial'), paymentAlreadySubmitted: false,
+        selectedPlan: 'BASIC', requestPaidMutation: mut('subscription', 'sub'),
+        paymentRef: 'synthetic reference', submitPaymentMutation: mut('payment', 'payment') },
+      { activeBusinessId: 'biz', isOwner: true, submittingRev: false, setSubmittingRev: noop,
+        setRevSuccessMsg: noop, setRevErrorMsg: noop, isSyntheticPreview: false, setTimeout: noop,
+        setEditModalOpen: noop, draftDesc: 'desc', draftPhone: 'phone',
+        draftLogo: { bytes: [1], mimeType: 'image/png' }, draftCover: null, setUploadingMedia: noop,
+        mediaUploadMutation: mut('logo', { key: 'synthetic' }), setDraftLogo: noop,
+        setDraftCover: noop, submitRevisionMutation: mut('revision', 'rev') },
+    ][index];
+    args.submissionStatus = lock;
+    const h = new Function(...Object.keys(args), compiled + '\nreturn ' + handler + ';')(...Object.values(args));
+    const a = h(), b = h();
+    try { assert.deepEqual(calls, [expected[0]], handler); assert.equal(lock.current, 'pending'); }
+    finally { release(); await Promise.all([a, b]); }
+    assert.deepEqual(calls, expected);
+    assert.equal(lock.current, 'success');
+    await h();
+    assert.deepEqual(calls, expected, 'Stale success closure cannot dispatch another write: ' + handler);
+    lock.current = 'idle'; fail = true;
+    await h();
+    assert.equal(lock.current, 'idle', 'Failed operation permits retry: ' + handler);
+    fail = false;
+    const before = calls.length;
+    await h();
+    assert.deepEqual(calls.slice(before), expected);
+    assert.equal(lock.current, 'success');
+  }
+});
