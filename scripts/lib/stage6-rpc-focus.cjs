@@ -20,6 +20,7 @@ function readExtendedScope(env) {
   if (value === 'rpc') return 'rpc';
   if (value === 'privacy') return 'privacy';
   if (value === 'lifecycle') return 'lifecycle';
+  if (value === 'w08') return 'w08';
   throw Error('Invalid protected acceptance scope');
 }
 function check(ok) { if (!ok) throw Error('RPC authorization window mismatch'); }
