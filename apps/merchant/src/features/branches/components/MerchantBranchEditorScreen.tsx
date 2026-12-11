@@ -55,6 +55,7 @@ function BranchEditorForm({
 
   const [saving, setSaving] = useState(false);
   const busy=useRef(false);
+  const committed=useRef(false);
   const createdBranchId=useRef<string|null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
@@ -66,13 +67,13 @@ function BranchEditorForm({
     || lat !== (initialBranch?.latitude != null ? String(initialBranch.latitude) : '')
     || lon !== (initialBranch?.longitude != null ? String(initialBranch.longitude) : '');
   const handleCancel = () => {
-    if (saving) return;
+    if (saving || busy.current || committed.current) return;
     if (dirty) setConfirmCancelOpen(true);
     else onBack();
   };
 
   const handleSave = async () => {
-    if (saving || busy.current) return;
+    if (saving || busy.current || committed.current) return;
     if (!name.trim()) {
       setFormError('يرجى إدخال اسم الفرع.');
       return;
@@ -115,6 +116,7 @@ function BranchEditorForm({
 
     try {
       if (isSyntheticPreview) {
+        committed.current=true;
         setFormSuccess('تم حفظ بيانات الفرع بنجاح (معاينة)');
         setTimeout(() => onBack(), 1000);
         return;
@@ -134,10 +136,12 @@ function BranchEditorForm({
         };
         if (initialBranch.status === 'approved') {
           await submitProfileRevision.mutateAsync({ businessId, branchId, patch });
+          committed.current=true;
           setFormSuccess('أُرسل مقترح تعديل الفرع إلى الإدارة؛ البيانات المنشورة لم تتغير.');
         } else if (initialBranch.status === 'draft' || initialBranch.status === 'rejected') {
           const saved = await updateBranchMutation.mutateAsync({ businessId, branchId, patch });
           if (saved !== true) throw new Error('لم تؤكد قاعدة البيانات حفظ مسودة الفرع.');
+          committed.current=true;
           setFormSuccess('تم حفظ مسودة الفرع.');
           if (businessApproved) { onReview(branchId); return; }
         } else {
@@ -154,6 +158,7 @@ function BranchEditorForm({
           longitude: parsedLon,
         });
         createdBranchId.current=savedId;
+        committed.current=true;
         setFormSuccess('تم حفظ الفرع كمسودة، ولم يُؤهّل بعد.');
         if (businessApproved) { onReview(savedId); return; }
       }
@@ -384,7 +389,7 @@ function BranchEditorForm({
             title={saving ? 'جارٍ الحفظ...' : isEditMode ? 'حفظ التعديلات' : 'إضافة الفرع'}
             variant="primary"
             size="lg"
-            disabled={saving}
+            disabled={saving || Boolean(formSuccess)}
             onPress={handleSave}
           />
         </View>
@@ -393,7 +398,7 @@ function BranchEditorForm({
             title="إلغاء"
             variant="secondary"
             size="lg"
-            disabled={saving}
+            disabled={saving || Boolean(formSuccess)}
             onPress={handleCancel}
           />
         </View>
