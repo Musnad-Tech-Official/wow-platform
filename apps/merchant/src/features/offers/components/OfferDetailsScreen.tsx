@@ -12,7 +12,7 @@ import {
   Edit,
   Power,
 } from 'lucide-react-native';
-import { AppText, ToastBanner } from '@wow/ui';
+import { AppText, DataState, ToastBanner } from '@wow/ui';
 import { useWowColors, useTheme } from '@wow/theme';
 import { wowIllustrations } from '@wow/assets';
 import {
@@ -29,6 +29,7 @@ import {
 import { MerchantScaffold } from '../../navigation/MerchantScaffold';
 import { useActiveBusiness } from '../../business/context/ActiveBusinessContext';
 import { PREVIEW_BRANCHES_FIXTURE } from './OfferBranchesScreen';
+import { selectOfferDetailVersions, offerRevisionReviewStatus } from '../offer-detail-versions';
 
 export const PREVIEW_DETAILS_VERSION_PUBLISHED: OfferVersion = {
   id: 'ver-published-uuid',
@@ -89,6 +90,7 @@ export function OfferDetailsScreen() {
     businessId?: string;
     preview?: string;
     submitted?: string;
+    reviewPreview?: string;
   }>();
 
   const isSyntheticPreview =
@@ -96,6 +98,7 @@ export function OfferDetailsScreen() {
     (searchParams.preview === '1' ||
       (typeof window !== 'undefined' && Boolean(window.location?.search?.includes('preview=1'))));
 
+  const previewNeedsInfo = isSyntheticPreview && searchParams.reviewPreview === 'needs_info';
   const offerId = searchParams.offerId || null;
   const effectiveBusinessId = searchParams.businessId || activeBusinessId || null;
 
@@ -103,11 +106,11 @@ export function OfferDetailsScreen() {
     searchParams.submitted === '1' ? 'pending' : 'published'
   );
   const [feedback, setFeedback] = useState<string | null>(
-    searchParams.submitted === '1' ? 'تم إرسال العرض بنجاح وهو الآن قيد مراجعة الإدارة.' : null
+    searchParams.submitted === '1' ? 'تم تأكيد إرسال العرض. تُعرض حالة المراجعة الحالية أدناه.' : null
   );
 
   // Queries
-  const { data: serverVersions = [] } = useOfferVersions(
+  const versionsQuery = useOfferVersions(
     isSyntheticPreview ? null : offerId
   );
   const { data: serverBranches = [] } = useBusinessBranches(effectiveBusinessId);
@@ -115,46 +118,48 @@ export function OfferDetailsScreen() {
   // Local status alone cannot prove visibility (business/subscription/branch
   // eligibility are checked by public discovery on the server).
   const publicOfferQuery = usePublicOffer(isSyntheticPreview ? null : offerId);
-  const { data: serverOffers = [] } = useBusinessOffers(isSyntheticPreview ? null : effectiveBusinessId);
+  const offersQuery = useBusinessOffers(isSyntheticPreview ? null : effectiveBusinessId);
   const { data: categories = [] } = usePublicCategories();
-  const offer = serverOffers.find((item) => item.id === offerId) ?? null;
+  const offer = offersQuery.data?.find((item) => item.id === offerId && item.business_id === effectiveBusinessId) ?? null;
+  const scopeReady = isSyntheticPreview || Boolean(offer && versionsQuery.isSuccess && offersQuery.isSuccess);
 
   const setAvailabilityMutation = useSetOfferAvailability();
 
   // Selected Version
   const versions = useMemo(() => {
     if (isSyntheticPreview) {
+      if (previewNeedsInfo) return [{ ...PREVIEW_DETAILS_VERSION_PENDING, review_status: 'rejected' as const, title: 'تعديل العرض الذي يحتاج معلومات إضافية' }, PREVIEW_DETAILS_VERSION_PUBLISHED];
       if (searchParams.submitted === '1') {
         return [PREVIEW_DETAILS_VERSION_PENDING];
       }
       return [PREVIEW_DETAILS_VERSION_PENDING, PREVIEW_DETAILS_VERSION_PUBLISHED];
     }
-    return serverVersions;
-  }, [isSyntheticPreview, searchParams.submitted, serverVersions]);
+    return scopeReady ? versionsQuery.data ?? [] : [];
+  }, [isSyntheticPreview, previewNeedsInfo, searchParams.submitted, scopeReady, versionsQuery.data]);
 
-  const publishedVersion = useMemo(
-    () => versions.find((v) => v.id === offer?.current_version_id && v.review_status === 'approved') ??
-      versions.find((v) => v.review_status === 'approved') ?? null,
-    [versions, offer?.current_version_id]
-  );
-  const pendingVersion = useMemo(
-    () => versions.find((v) => v.review_status === 'pending' || v.review_status === 'draft') ?? null,
-    [versions]
-  );
-
-  const activeVersion = useMemo(() => {
-    if (selectedVersionTab === 'pending' && pendingVersion) return pendingVersion;
-    if (publishedVersion) return publishedVersion;
-    return versions[0] ?? null;
-  }, [selectedVersionTab, pendingVersion, publishedVersion, versions]);
+  const { publishedVersion, pendingVersion } = useMemo(() => selectOfferDetailVersions(
+    versions,
+    isSyntheticPreview ? PREVIEW_DETAILS_VERSION_PUBLISHED.business_id : effectiveBusinessId,
+    isSyntheticPreview ? PREVIEW_DETAILS_VERSION_PUBLISHED.offer_id : offerId,
+    isSyntheticPreview ? PREVIEW_DETAILS_VERSION_PUBLISHED.id : offer?.current_version_id ?? null,
+  ), [versions, isSyntheticPreview, effectiveBusinessId, offerId, offer?.current_version_id]);
+  const activeVersion = selectedVersionTab === 'pending'
+    ? pendingVersion ?? publishedVersion
+    : publishedVersion ?? pendingVersion;
+  const showingRevision = Boolean(pendingVersion && activeVersion?.id === pendingVersion.id);
 
   const { data: activeVersionDetails } = useOfferVersionDetails(
     isSyntheticPreview ? null : activeVersion?.id
   );
-  const { data: reviewNotes = [] } = useOfferReviewNotes(
+  const reviewNotesQuery = useOfferReviewNotes(
     isSyntheticPreview ? null : activeVersion?.id
   );
-  const latestReviewNote = reviewNotes[0]?.reason?.trim() || null;
+  const previewNote = previewNeedsInfo && showingRevision;
+  const latestDecision = previewNote ? 'needs_info' : reviewNotesQuery.isSuccess ? reviewNotesQuery.data?.[0]?.decision ?? null : null;
+  const latestReviewNote = previewNote ? 'يرجى توضيح تفاصيل الضمان (معاينة تجريبية).' : reviewNotesQuery.isSuccess ? reviewNotesQuery.data?.[0]?.reason?.trim() || null : null;
+  const notesText = !isSyntheticPreview && reviewNotesQuery.isError ? 'تعذر تحميل ملاحظات هذه النسخة.'
+    : !isSyntheticPreview && reviewNotesQuery.isPending ? 'جارٍ تحميل ملاحظات المراجعة...'
+    : latestReviewNote || 'لم تسجّل الإدارة ملاحظات على هذا الإصدار بعد.';
   const branches = useMemo(() => isSyntheticPreview ? PREVIEW_BRANCHES_FIXTURE : serverBranches,
     [isSyntheticPreview, serverBranches]);
   const versionBranchIds = activeVersionDetails?.branches.map((branch) => branch.branch_id) ?? [];
@@ -169,10 +174,10 @@ export function OfferDetailsScreen() {
     ? true
     : offer?.status === 'active' && offer.merchant_available === true;
   const canToggleAvailability = isSyntheticPreview ||
-    Boolean(offer && offer.current_version_id && ['active','paused'].includes(offer.status));
+    Boolean(scopeReady && offer && offer.current_version_id && ['active','paused'].includes(offer.status));
 
   // Authoritative Content Review Status
-  const reviewStatus = (activeVersion?.review_status as string) || 'pending';
+  const reviewStatus = offerRevisionReviewStatus(activeVersion?.review_status ?? null, latestDecision);
 
   const reviewStatusConfig = {
     approved: {
@@ -285,6 +290,7 @@ export function OfferDetailsScreen() {
   };
 
   const handleEdit = () => {
+    if (!scopeReady || (!isSyntheticPreview && !offer)) return;
     router.push({
       pathname: '/offers/editor',
       params: {
@@ -294,6 +300,19 @@ export function OfferDetailsScreen() {
       },
     });
   };
+
+  if (!isSyntheticPreview && (!scopeReady || !activeVersion)) {
+    const loading = Boolean(offerId && effectiveBusinessId && !versionsQuery.isError && !offersQuery.isError &&
+      (versionsQuery.isPending || offersQuery.isPending));
+    const emptyDraft = scopeReady && offer?.status === 'draft' && !versions.length;
+    return <MerchantScaffold currentTab="offers" title="تفاصيل العرض وحالته" subtitle="WOW للتجار">
+      <DataState kind={loading ? 'loading' : emptyDraft ? 'empty' : 'error'}
+        title={loading ? 'جارٍ تحميل العرض...' : emptyDraft ? 'لم تُحفظ نسخة العرض بعد' : 'تعذر تأكيد بيانات العرض'}
+        description={emptyDraft ? 'يمكنك متابعة تحرير المسودة.' : 'يجب التحقق من العرض ضمن النشاط التجاري الحالي قبل عرض حالته أو تعديله.'}
+        actionLabel={emptyDraft ? 'تعديل العرض' : 'إعادة المحاولة'}
+        onAction={emptyDraft ? handleEdit : () => { if (offerId) void versionsQuery.refetch(); if (effectiveBusinessId) void offersQuery.refetch(); }} />
+    </MerchantScaffold>;
+  }
 
   return (
     <MerchantScaffold
@@ -513,21 +532,21 @@ export function OfferDetailsScreen() {
           {publishedVersion && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="النسخة المنشورة"
+              accessibilityLabel="النسخة المعتمدة"
               onPress={() => setSelectedVersionTab('published')}
               className="flex-1 min-h-[44px] py-2 px-3 rounded-xl border flex-row items-center justify-center gap-2 active:opacity-80"
               style={{
-                backgroundColor: selectedVersionTab === 'published' ? '#FACC15' : colors.surface,
-                borderColor: selectedVersionTab === 'published' ? '#FACC15' : colors.border,
+                backgroundColor: !showingRevision ? '#FACC15' : colors.surface,
+                borderColor: !showingRevision ? '#FACC15' : colors.border,
               }}
             >
               <AppText
                 className="font-tajawal-bold text-xs"
                 style={{
-                  color: selectedVersionTab === 'published' ? '#0F172D' : colors.foreground,
+                  color: !showingRevision ? '#0F172D' : colors.foreground,
                 }}
               >
-                نسخة منشورة
+                {isVisibleToCustomers && !showingRevision ? 'نسخة منشورة' : 'نسخة معتمدة'}
               </AppText>
             </Pressable>
           )}
@@ -535,21 +554,21 @@ export function OfferDetailsScreen() {
           {pendingVersion && (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="النسخة المعلقة"
+              accessibilityLabel={pendingVersion.review_status === 'rejected' ? 'النسخة التي لم تعتمد' : pendingVersion.review_status === 'draft' ? 'نسخة المسودة' : 'النسخة المعلقة'}
               onPress={() => setSelectedVersionTab('pending')}
               className="flex-1 min-h-[44px] py-2 px-3 rounded-xl border flex-row items-center justify-center gap-2 active:opacity-80"
               style={{
-                backgroundColor: selectedVersionTab === 'pending' ? '#FACC15' : colors.surface,
-                borderColor: selectedVersionTab === 'pending' ? '#FACC15' : colors.border,
+                backgroundColor: showingRevision ? '#FACC15' : colors.surface,
+                borderColor: showingRevision ? '#FACC15' : colors.border,
               }}
             >
               <AppText
                 className="font-tajawal-bold text-xs"
                 style={{
-                  color: selectedVersionTab === 'pending' ? '#0F172D' : colors.foreground,
+                  color: showingRevision ? '#0F172D' : colors.foreground,
                 }}
               >
-                نسخة معلّقة
+                {pendingVersion.review_status === 'rejected' ? 'نسخة لم تعتمد' : pendingVersion.review_status === 'draft' ? 'نسخة مسودة' : 'نسخة معلّقة'}
               </AppText>
             </Pressable>
           )}
@@ -565,6 +584,8 @@ export function OfferDetailsScreen() {
           <AppText variant="caption" muted className="font-tajawal text-xs text-right leading-5">
             {publishedVersion
               ? 'لا توجد نسخة عامة جديدة ما لم تعتمدها الإدارة وكان العرض مؤهلاً للظهور.'
+              : activeVersion?.review_status === 'draft' ? 'هذه النسخة مسودة غير مرسلة.'
+              : activeVersion?.review_status === 'rejected' ? 'راجع الملاحظات قبل إعداد نسخة جديدة.'
               : 'النسخة الحالية قيد إجراءات المراجعة لدى إدارة واو.'}
           </AppText>
         </View>
@@ -586,8 +607,9 @@ export function OfferDetailsScreen() {
           }}
         >
           <AppText variant="caption" muted className="font-tajawal text-xs text-right">
-            {latestReviewNote || 'لم تسجّل الإدارة ملاحظات على هذا الإصدار بعد.'}
+            {notesText}
           </AppText>
+          {!isSyntheticPreview && reviewNotesQuery.isError ? <Pressable accessibilityRole="button" accessibilityLabel="إعادة تحميل ملاحظات المراجعة" onPress={() => { void reviewNotesQuery.refetch(); }} className="min-h-[48px] items-center justify-center"><AppText tone="primary">إعادة المحاولة</AppText></Pressable> : null}
         </View>
       </View>
 
