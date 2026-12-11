@@ -433,3 +433,52 @@ test('FINAL-8 COMPLAINT PAGINATION: every authorized case remains reachable beyo
     "key={activeBusinessId ?? 'no-business'}",
   ]) assert(source.includes(token), 'Missing complaint pagination guard: ' + token);
 });
+
+
+test('WOW-BATCH-01: merchant reply prevents duplicate upload and consumes only the completed request', async () => {
+  const source = read('apps/merchant/src/features/complaints/components/MerchantComplaintDetailsScreen.tsx');
+  const start = source.indexOf('  const handleSendResponse = async () => {');
+  const end = source.indexOf('  const isClosed =', start);
+  assert(start >= 0 && end > start, 'Locate real merchant reply handler');
+  assert.match(source, /const submissionLock = useRef\(false\)/);
+  const ts = require(require.resolve('typescript', { paths: [resolve(repoRoot, 'apps/merchant')] }));
+  const compiled = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const noop = () => {};
+  const calls = [];
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const lock = { current: false };
+  const completed = { current: null };
+  const make = (requestId, { fail = false, preview = false, message = 'merchant explanation' } = {}) => {
+    const args = {
+      complaintId: 'case', canRespond: true, submitting: false, requestedUpdate: { id: requestId },
+      submissionLock: lock, completedRequest: completed, setCompletedRequestId: noop,
+      setSubmitting: noop, setSendError: noop, setSendSuccess: noop, isSyntheticPreview: preview,
+      setConfirmModalOpen: noop, setResponseMessage: noop, setSubmissionPhase: noop, setEvidenceFiles: noop,
+      evidenceFiles: [{ bytes: [1], mimeType: 'image/png' }],
+      uploadEvidenceMutation: { mutateAsync: async () => { calls.push('upload'); await pending; return { key: 'synthetic' }; } },
+      respondMutation: { mutateAsync: async () => { calls.push('reply'); if (fail) throw Error('synthetic failure'); } },
+      responseMessage: message, refetchDetail: noop,
+    };
+    return new Function(...Object.keys(args), compiled + '\nreturn handleSendResponse;')(...Object.values(args));
+  };
+  const h = make('request-1');
+  const a = h();
+  const b = h();
+  try { assert.deepEqual(calls, ['upload']); assert.equal(lock.current, true); }
+  finally { release(); await Promise.all([a, b]); }
+  assert.deepEqual(calls, ['upload', 'reply']);
+  assert.equal(completed.current, 'request-1');
+  assert.equal(lock.current, false);
+  await h();
+  assert.deepEqual(calls, ['upload', 'reply'], 'A confirmed request must not resend even with a stale closure');
+  await make('request-2', { fail: true })();
+  assert.equal(lock.current, false);
+  assert.equal(completed.current, 'request-1', 'Failure cannot consume the new request');
+  await make('request-2')();
+  assert.equal(completed.current, 'request-2', 'A new request remains answerable');
+  assert.deepEqual(calls, ['upload', 'reply', 'upload', 'reply', 'upload', 'reply']);
+  await make('request-3', { message: 'x' })();
+  await make('request-3', { preview: true })();
+  assert.equal(calls.length, 6, 'Invalid and preview submissions do not write');
+});

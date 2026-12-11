@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 import { useAdminModerateRating, type RatingModerationStatus } from '@wow/api';
 import { AppButton, AppText } from '@wow/ui';
@@ -23,6 +23,7 @@ export function RatingDecision({ ratingId, currentStatus, role }: {
   const [choice, setChoice] = useState<RatingModerationStatus | null>(null);
   const [reason, setReason] = useState('');
   const [confirmed, setConfirmed] = useState(false);
+  const submissionLock = useRef(false);
   if (!canSubmitW06Decision(role)) {
     return <W06AuthorityNotice role={role} action="قرار الإشراف على التقييم" />;
   }
@@ -31,6 +32,8 @@ export function RatingDecision({ ratingId, currentStatus, role }: {
     note.length >= 5 && note.length <= 2000 && confirmed && !mutation.isPending;
   async function submit() {
     if (!valid || !choice) return;
+    if (submissionLock.current) return;
+    submissionLock.current = true;
     try {
       await mutation.mutateAsync({ ratingId, status: choice, reason: note });
       setChoice(null);
@@ -38,6 +41,8 @@ export function RatingDecision({ ratingId, currentStatus, role }: {
       setConfirmed(false);
     } catch {
       setConfirmed(false);
+    } finally {
+      submissionLock.current = false;
     }
   }
   return (
