@@ -23,6 +23,7 @@ import {
 import { useActiveBusiness } from '../../business/context/ActiveBusinessContext';
 import type { SelectedEvidenceFile } from '../../business/components/EvidencePicker';
 import { offerDateTimestamp } from '../offer-local-date';
+import { defaultOfferItem, newOfferItem, offerItemError, mayRemoveLastOfferItem, validOfferDecimal } from '../offer-item-fields';
 import { createEditorOperationGate, createDraftIdentity } from '../editor-operation-gate';
 
 export interface OfferDraftState {
@@ -60,6 +61,12 @@ export interface OfferEditorContextValue {
   versionId: string | null;
   media: OfferMedia[];
   retainedItemCount: number;
+  structuredItems: OfferDraftItem[] | null;
+  beginStructuredItems: () => void;
+  updateStructuredItem: (index: number, patch: Partial<OfferDraftItem>) => void;
+  addStructuredItem: () => void;
+  removeLastStructuredItem: () => void;
+  canRemoveLastStructuredItem: boolean;
   prepareOfferMediaUpload:()=>Promise<{businessId:string;versionId:string}|null>;
   isNewOffer: boolean;
   isSyntheticPreview: boolean;
@@ -155,14 +162,13 @@ export const PREVIEW_OFFER_FIXTURE: OfferDraftState = {
   },
 };
 
-// The current form edits offer-level fields, not arbitrary structured item rows.
 // Preserve existing structured items; only regenerate the form's own simple default item.
 export function retainedOfferItems(details: OfferVersionDetails): OfferDraftItem[] | null {
   const items = details.items;
   const first = items[0];
   const v = details.version;
   const simple = items.length === 1 && first.name === (v.title?.trim() || 'بند العرض الأساسي') &&
-    first.description === (v.description?.trim() || null) &&
+    first.description === (v.description?.trim().slice(0, 2000) || null) &&
     first.item_type === (v.offer_kind === 'service' ? 'service' : 'product') &&
     !first.brand && !first.model && Number(first.quantity) === 1 && first.unit === 'piece' &&
     String(first.reference_value) === String(v.original_price) && first.attributes.length === 0;
@@ -304,7 +310,7 @@ export function OfferEditorProvider({
       description: v.description ?? prev.description,
       offerKind: (v.offer_kind as OfferKind) ?? prev.offerKind,
       categoryId: v.category_id ?? prev.categoryId,
-      isClearance: v.is_clearance ?? prev.isClearance,
+      isClearance: v.offer_kind === 'clearance' || (v.is_clearance ?? prev.isClearance),
       merchantAvailable: v.merchant_available_requested ?? prev.merchantAvailable,
       finalPrice: v.final_price !== null && v.final_price !== undefined ? String(v.final_price) : prev.finalPrice,
       originalPrice: v.original_price !== null && v.original_price !== undefined ? String(v.original_price) : prev.originalPrice,
@@ -378,7 +384,11 @@ export function OfferEditorProvider({
 
   const updateDraft = useCallback((patch: Partial<OfferDraftState>) => {
     if (initialHydration || operationGate.current() === 'save' || operationGate.current() === 'submit') return;
-    setDraft((prev) => ({ ...prev, ...patch }));
+    setDraft((prev) => {
+      const next = { ...prev, ...patch };
+      if (next.offerKind === 'clearance') next.isClearance = true;
+      return next;
+    });
     setIsDirty(true);
     // Clear field errors on change
     setErrors((prevErrors) => {
@@ -390,12 +400,47 @@ export function OfferEditorProvider({
     });
   }, [operationGate, initialHydration]);
 
+  const canRemoveLastStructuredItem = mayRemoveLastOfferItem(retainedItems?.length ?? 0, currentOfferId,
+    matchingVersion && versionQuery.isSuccess && !versionQuery.isFetching,
+    versionDetails?.items ?? [], versionDetails?.media ?? []);
+
+  const beginStructuredItems = useCallback(() => {
+    if (initialHydration || operationGate.current() !== null || businessConflict) return;
+    setRetainedItems(prev => prev ?? [defaultOfferItem(draft.offerKind, draft.title, draft.description, draft.originalPrice)]);
+    setIsDirty(true);
+    setErrors(prev => ({ ...prev, items: '' }));
+  }, [draft, initialHydration, operationGate, businessConflict]);
+  const updateStructuredItem = useCallback((index: number, patch: Partial<OfferDraftItem>) => {
+    if (initialHydration || operationGate.current() !== null || businessConflict) return;
+    setRetainedItems(prev => prev?.map((item,i) => i === index ? { ...item, ...patch } : item) ?? null);
+    setIsDirty(true);
+    setErrors(prev => ({ ...prev, items: '' }));
+  }, [initialHydration, operationGate, businessConflict]);
+  const addStructuredItem = useCallback(() => {
+    if (initialHydration || operationGate.current() !== null || businessConflict) return;
+    setRetainedItems(prev => {
+      const items = prev ?? [defaultOfferItem(draft.offerKind, draft.title, draft.description, draft.originalPrice)];
+      return items.length < 50 ? [...items, newOfferItem(draft.offerKind)] : items;
+    });
+    setIsDirty(true);
+    setErrors(prev => ({ ...prev, items: '' }));
+  }, [draft, initialHydration, operationGate, businessConflict]);
+  const removeLastStructuredItem = useCallback(() => {
+    if (initialHydration || operationGate.current() !== null || businessConflict) return;
+    // Re-evaluate using the latest state: two same-render presses must not remove
+    // an earlier positional slot with media after the first removal.
+    setRetainedItems(prev => prev && mayRemoveLastOfferItem(prev.length, currentOfferId,
+      matchingVersion && versionQuery.isSuccess && !versionQuery.isFetching,
+      versionDetails?.items ?? [], versionDetails?.media ?? []) ? prev.slice(0, -1) : prev);
+    setIsDirty(true);
+    setErrors(prev => ({ ...prev, items: '' }));
+  }, [initialHydration, operationGate, businessConflict, currentOfferId, matchingVersion, versionQuery.isSuccess, versionQuery.isFetching, versionDetails]);
+
   // Conditional Evidence Requirement Rule:
   // If reference price is provided (discount claim) or clearance is indicated, proof is strictly required.
   const isEvidenceRequired = useMemo(() => {
-    const hasReferencePrice = Boolean(draft.originalPrice && Number(draft.originalPrice) > 0);
-    return hasReferencePrice || draft.isClearance;
-  }, [draft.originalPrice, draft.isClearance]);
+    return Boolean(draft.originalPrice.trim()) || draft.isClearance || draft.offerKind === 'clearance';
+  }, [draft.originalPrice, draft.isClearance, draft.offerKind]);
 
   // Validation function for each step
   const validateStep = useCallback(
@@ -426,11 +471,13 @@ export function OfferEditorProvider({
         if (!draft.categoryId) {
           errs.categoryId = 'يرجى اختيار فئة العرض المطابقة لنشاطك التجاري.';
         }
+        const itemError = offerItemError(retainedItems);
+        if (itemError) errs.items = itemError;
       }
 
       if (step === 2 || step === 5) {
         const finalNum = Number(draft.finalPrice);
-        if (!draft.finalPrice.trim() || isNaN(finalNum)) {
+        if (!draft.finalPrice.trim() || !validOfferDecimal(draft.finalPrice, 2)) {
           errs.finalPrice = 'يرجى إدخال السعر النهائي الفعلي.';
         } else if (finalNum <= 0) {
           errs.finalPrice = 'يجب أن يكون السعر النهائي أكبر من صفر.';
@@ -438,7 +485,7 @@ export function OfferEditorProvider({
 
         if (draft.originalPrice.trim()) {
           const origNum = Number(draft.originalPrice);
-          if (isNaN(origNum)) {
+          if (!validOfferDecimal(draft.originalPrice, 2)) {
             errs.originalPrice = 'يرجى إدخال سعر مرجعي صالح أو تركه فارغاً.';
           } else if (origNum < finalNum) {
             errs.originalPrice = 'السعر المرجعي يجب أن يكون أكبر من أو مساوياً للسعر النهائي لتجنب الخصومات الوهمية.';
@@ -491,18 +538,18 @@ export function OfferEditorProvider({
       setErrors(errs);
       return Object.keys(errs).length === 0;
     },
-    [draft, isEvidenceRequired]
+    [draft, isEvidenceRequired, retainedItems]
   );
 
   const canProceed = useCallback(
     (step: 1 | 2 | 3 | 4): boolean => {
       if (step === 1) {
-        return Boolean(draft.title.trim() && draft.description.trim() && draft.offerKind && draft.categoryId);
+        return Boolean(draft.title.trim() && draft.description.trim() && draft.offerKind && draft.categoryId && !offerItemError(retainedItems));
       }
       if (step === 2) {
         const finalNum = Number(draft.finalPrice);
-        const validFinal = Boolean(draft.finalPrice.trim() && !isNaN(finalNum) && finalNum > 0);
-        const validOrig = !draft.originalPrice.trim() || Number(draft.originalPrice) >= finalNum;
+        const validFinal = validOfferDecimal(draft.finalPrice, 2, true);
+        const validOrig = !draft.originalPrice.trim() || (validOfferDecimal(draft.originalPrice, 2) && Number(draft.originalPrice) >= finalNum);
         return validFinal && validOrig && Boolean(draft.terms.trim());
       }
       if (step === 3) {
@@ -520,11 +567,16 @@ export function OfferEditorProvider({
       }
       return true;
     },
-    [draft, isEvidenceRequired]
+    [draft, isEvidenceRequired, retainedItems]
   );
 
   // Save Draft Action
   const persistDraft = useCallback(async (): Promise<string | null> => {
+    const itemError = offerItemError(retainedItems);
+    if (itemError || !validOfferDecimal(draft.finalPrice, 2) || !validOfferDecimal(draft.originalPrice, 2)) {
+      setActionFeedback(itemError || 'تحقق من السعر: استخدم رقمًا صالحًا بمنزلتين عشريتين كحد أقصى.');
+      return null;
+    }
     if (isSyntheticPreview) {
       setIsDirty(false);
       setActionFeedback('تم حفظ المسودة بنجاح (معاينة تجريبية).');
@@ -563,15 +615,15 @@ export function OfferEditorProvider({
       }
 
       // 2. Prepare payload
-      const finalPriceNum = draft.finalPrice.trim() ? Number(draft.finalPrice) : null;
-      const origPriceNum = draft.originalPrice.trim() ? Number(draft.originalPrice) : null;
+      const finalPriceNum = draft.finalPrice.trim() || null;
+      const origPriceNum = draft.originalPrice.trim() || null;
 
       const payload: OfferDraftPayload = {
         title: draft.title.trim() || null,
         description: draft.description.trim() || null,
         offer_kind: draft.offerKind,
         category_id: draft.categoryId || null,
-        is_clearance: draft.isClearance,
+        is_clearance: draft.offerKind === 'clearance' || draft.isClearance,
         merchant_available_requested: draft.merchantAvailable,
         final_price: finalPriceNum,
         original_price: origPriceNum,
@@ -582,16 +634,7 @@ export function OfferEditorProvider({
         stock_or_condition_notice: draft.quantityOrTimeNotice.trim() || null,
         starts_at: offerDateTimestamp(draft.startsAt, false),
         ends_at: offerDateTimestamp(draft.endsAt, true),
-        items: retainedItems ?? [
-          {
-            item_type: draft.offerKind === 'service' ? 'service' : 'product',
-            name: draft.title.trim() || 'بند العرض الأساسي',
-            description: draft.description.trim() || null,
-            quantity: 1,
-            unit: 'piece',
-            reference_value: origPriceNum,
-          },
-        ],
+        items: retainedItems ?? [defaultOfferItem(draft.offerKind, draft.title, draft.description, draft.originalPrice)],
         branches: draft.selectedBranchIds.length > 0 ? draft.selectedBranchIds : [],
       };
 
@@ -687,6 +730,12 @@ export function OfferEditorProvider({
       versionId:effectiveVersionId,
       media:versionDetails?.version.id===effectiveVersionId?versionDetails.media:[],
       retainedItemCount: retainedItems?.length ?? 0,
+      structuredItems: retainedItems,
+      beginStructuredItems,
+      updateStructuredItem,
+      addStructuredItem,
+      removeLastStructuredItem,
+      canRemoveLastStructuredItem,
       prepareOfferMediaUpload,
       isNewOffer: !currentOfferId,
       isSyntheticPreview,
@@ -716,6 +765,11 @@ export function OfferEditorProvider({
       effectiveVersionId,
       versionDetails,
       retainedItems,
+      beginStructuredItems,
+      updateStructuredItem,
+      addStructuredItem,
+      removeLastStructuredItem,
+      canRemoveLastStructuredItem,
       prepareOfferMediaUpload,
       isSyntheticPreview,
       draft,

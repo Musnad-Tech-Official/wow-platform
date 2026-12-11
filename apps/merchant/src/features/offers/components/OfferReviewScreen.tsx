@@ -20,6 +20,7 @@ export function OfferReviewScreen() {
   const {
     draft,
     retainedItemCount,
+    structuredItems,
     saveDraft,
     submitOfferForReview,
     isSaving,
@@ -224,7 +225,15 @@ export function OfferReviewScreen() {
             <AppText variant="caption" muted className="text-right text-[11px]">
               النوع: {offerKindArabic} • الفئة: {categoryDisplayName}
             </AppText>
-            {retainedItemCount > 0 && <AppText variant="caption" muted className="text-right">البنود المحفوظة: {retainedItemCount}</AppText>}
+            {retainedItemCount > 0 && <AppText variant="caption" muted className="text-right">بنود العرض: {retainedItemCount}</AppText>}
+            {structuredItems?.map((item,index) => <View key={index} className="w-full gap-1 border border-border rounded-xl p-2">
+              <AppText variant="label" className="text-right">{item.name}</AppText>
+              <AppText variant="caption" muted className="text-right">{item.item_type === 'service' ? 'خدمة' : 'منتج'} · {String(item.quantity ?? 1)} {item.unit ?? 'piece'}</AppText>
+              {item.description ? <AppText variant="caption" className="text-right">{item.description}</AppText> : null}
+              {item.brand || item.model ? <AppText variant="caption" muted className="text-right">{[item.brand,item.model].filter(Boolean).join(' · ')}</AppText> : null}
+              {item.reference_value !== null && item.reference_value !== undefined && item.reference_value !== '' ? <AppText variant="caption" muted className="text-right">القيمة المرجعية: {String(item.reference_value)} {draft.currency}</AppText> : null}
+              {item.attributes?.map((attr,j)=><AppText key={j} variant="caption" className="text-right">{attr.name}: {attr.value}</AppText>)}
+            </View>)}
             <AppText
               variant="caption"
               numberOfLines={2}
