@@ -543,7 +543,8 @@ test('WOW-BATCH-01: existing draft edits and writes fail closed until exact scop
   assert.match(state, /if \(initialHydration && initialLoadReady\) setInitialHydration\(false\)/);
   assert.match(state, /if \(initialHydration \|\| operationGate\.current\(\) === 'save'/);
   assert.match(state, /if \(initialHydration\) \{\s*setActionFeedback/);
-  assert.match(state, /\{initialHydration \? \(/);
+  assert.match(state, /\) : initialHydration \? \(/);
+  assert.match(state, /\{submissionRecovery !== 'none' \? \(/);
   assert.match(state, /<DataState/);
   assert.match(state, /setInitialHydration\(false\);\s*setSyncedVersionId\(null\);\s*setSyncedEvidenceOfferId\(null\);\s*setRetainedItems\(null\)/);
 });
@@ -601,4 +602,88 @@ test('WOW-BATCH-01: item tail deletion cannot shift attached media or act on unk
   const ui=read('apps/merchant/src/features/offers/components/OfferDefinitionScreen.tsx');
   assert.match(ui,/\{ kind: 'clearance', label: 'تصفية'/);
   assert.match(ui,/<OfferItemsEditor \/>/);
+});
+
+
+test('WOW-BATCH-01: exact submitted-version identity distinguishes draft, submitted, unknown and wrong scope', () => {
+  const ts = require(require.resolve('typescript', { paths: [resolve(repoRoot,'apps/merchant')] }));
+  const h={};
+  new Function('exports', ts.transpileModule(read('apps/merchant/src/features/offers/editor-operation-gate.ts'), {
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+  }).outputText)(h);
+  const attempt={businessId:'business',offerId:'offer',versionId:'version'};
+  const row={business_id:'business',offer_id:'offer',id:'version',review_status:'draft',submitted_at:null};
+  const tracker=h.createOfferSubmissionTracker();
+  assert.equal(tracker.current(),null);
+  assert.equal(tracker.begin(attempt),true);
+  assert.equal(tracker.begin(attempt),false);
+  assert.equal(tracker.confirm('other'),false);
+  for(const rows of [[],[{...row,id:'other'}],[{...row,business_id:'other'}],[{...row,offer_id:'other'}],[row,row],[row,{...row,id:'other',review_status:'pending'}],[{...row,review_status:'pending'}]]) {
+    assert.equal(tracker.reconcile(rows),'unknown');
+  }
+  assert.equal(tracker.reconcile([row]),'draft');
+  assert.equal(tracker.isConfirmed(),false);
+  assert.equal(tracker.begin(attempt),false,'read-only draft reconciliation must not enable an implicit replay');
+  for(const status of ['pending','approved','rejected']){
+    const t=h.createOfferSubmissionTracker();
+    t.begin(attempt);
+    assert.equal(t.reconcile([{...row,review_status:status,submitted_at:'2026-12-11T00:00:00Z'}]),'submitted');
+    assert.equal(t.isConfirmed(),true);
+    assert.equal(t.reconcile([row]),'unknown','confirmed submission cannot revert to editable from stale projection');
+  }
+  assert.equal(tracker.confirm('version'),true);
+  assert.equal(tracker.isConfirmed(),true);
+});
+
+test('WOW-BATCH-01: actual submit and recovery callbacks never replay saved writes after success or an ambiguous response', async () => {
+  const ts=require(require.resolve('typescript',{paths:[resolve(repoRoot,'apps/merchant')]}));
+  const source=read('apps/merchant/src/features/offers/context/OfferEditorContext.tsx');
+  const transpile=code=>ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const h={};
+  new Function('exports',transpile(read('apps/merchant/src/features/offers/editor-operation-gate.ts')))(h);
+  const extract=(name,args)=>{
+    const start=source.indexOf('  const '+name+' = useCallback('),end=source.indexOf('\n  }, [',start);
+    assert.ok(start>=0&&end>start,'exact callback '+name);
+    const code=source.slice(start,end).replace('useCallback(','')+'\n  };';
+    return new Function(...Object.keys(args),transpile(code)+'\nreturn '+name+';')(...Object.values(args));
+  };
+  const row={business_id:'biz',offer_id:'offer',id:'version',review_status:'draft',submitted_at:null};
+  for(const scenario of ['success','lost-pending','lost-approved','lost-rejected','failed-draft','wrong-version','wrong-business','query-error','missing-version','preview','save-failed']){
+    const tracker=h.createOfferSubmissionTracker(),gate=h.createEditorOperationGate();
+    let writes=[],views=[],reads=0,feedback=[];
+    const noop=()=>{};
+    const finishOperation=kind=>gate.finish(kind);
+    const beginOperation=extract('beginOperation',{submissionTracker:tracker,operationGate:gate,setOperation:noop});
+    const args={beginOperation,finishOperation,validateStep:()=>true,setActionFeedback:x=>feedback.push(x),businessConflict:false,
+      isSyntheticPreview:scenario==='preview',currentOfferId:'offer',draftBusinessId:'biz',submissionTracker:tracker,
+      identity:{versionId:()=>scenario==='missing-version'?null:'version'},setSubmissionRecovery:x=>views.push(x),setIsDirty:noop,
+      persistDraft:async()=>{writes.push('save');return scenario==='save-failed'?null:'offer'},
+      submitOfferMutation:{mutateAsync:async()=>{writes.push('submit');if(scenario==='success')return 'version';if(scenario==='wrong-version')return 'other';throw Error('synthetic uncertain response');}}};
+    const submit=extract('submitOfferForReview',args);
+    const first=await submit();
+    if(scenario==='success'||scenario==='preview') {
+      assert.equal(first,'offer'); assert.deepEqual(views,['confirmed']); assert.equal(await submit(),null);
+      assert.equal(beginOperation('save'),false);assert.equal(beginOperation('upload'),false);
+      assert.deepEqual(writes,scenario==='preview'?[]:['save','submit']);
+      continue;
+    }
+    assert.equal(first,null);
+    if(scenario==='missing-version'||scenario==='save-failed'){
+      assert.deepEqual(writes,['save']);assert.equal(tracker.current(),null);assert.deepEqual(views,[]);continue;
+    }
+    assert.deepEqual(views,['uncertain']);assert.equal(await submit(),null);
+    assert.equal(beginOperation('save'),false);assert.equal(beginOperation('upload'),false);
+    const verify=extract('verifySubmission',{submissionTracker:tracker,currentOfferId:'offer',draftBusinessId:'biz',operationGate:gate,
+      setOperation:noop,setActionFeedback:x=>feedback.push(x),setSubmissionRecovery:x=>views.push(x),finishOperation,
+      refetchVersions:async()=>{reads++;return {isError:scenario==='query-error',
+        data:scenario==='wrong-business'?[{...row,business_id:'other'}]:
+          scenario.startsWith('lost-')?[{...row,review_status:scenario.slice(5),submitted_at:'2026-12-11T00:00:00Z'}]:[row]}}});
+    await verify();
+    assert.equal(reads,1);
+    assert.deepEqual(writes,['save','submit'],'recovery must perform a read only: '+scenario);
+    assert.equal(views.at(-1),['query-error','wrong-business'].includes(scenario)?'uncertain':'verified',scenario);
+    assert.equal(await submit(),null);
+  }
+  assert.match(source,/if \(submissionTracker\.current\(\)\) return null/);
+  assert.match(source,/const result = await refetchVersions\(\)/);
 });

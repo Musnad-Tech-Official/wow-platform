@@ -809,6 +809,15 @@ test('PLAYWRIGHT FUNCTIONAL: offer editor validates and preserves draft across a
       await route('/offers/editor/pricing');
       assert.equal(await price.inputValue(), '12000', 'draft price lost during navigation');
       assert.equal(await reference.inputValue(), '15000', 'reference price lost during navigation');
+      await nextBranches.click();
+      await route('/offers/editor/branches');
+      await nextEvidence.click();
+      await route('/offers/editor/evidence');
+      await next('التالي: الانتقال إلى المراجعة والإرسال').click();
+      await route('/offers/editor/review');
+      await next('إرسال للمراجعة: تقديم العرض لإدارة واو').click();
+      await route('/offers/details');
+      assert.equal(new URL(page.url()).searchParams.get('submitted'),'1','confirmed preview submit must navigate to details');
       assert.deepEqual(writes, [], 'preview must not attempt cloud mutations');
       assert.deepEqual(errors, [], 'preview must not trigger uncaught browser errors');
     } finally { await context.close(); }

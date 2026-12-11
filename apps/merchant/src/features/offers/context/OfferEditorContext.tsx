@@ -1,6 +1,6 @@
 import { randomUUID } from 'expo-crypto';
 import React, { createContext, useContext, useState, useMemo, useCallback, type PropsWithChildren } from 'react';
-import { useGlobalSearchParams } from 'expo-router';
+import { router, useGlobalSearchParams } from 'expo-router';
 import { DataState } from '@wow/ui';
 import { MerchantScaffold } from '../../navigation/MerchantScaffold';
 import {
@@ -24,7 +24,7 @@ import { useActiveBusiness } from '../../business/context/ActiveBusinessContext'
 import type { SelectedEvidenceFile } from '../../business/components/EvidencePicker';
 import { offerDateTimestamp } from '../offer-local-date';
 import { defaultOfferItem, newOfferItem, offerItemError, mayRemoveLastOfferItem, validOfferDecimal } from '../offer-item-fields';
-import { createEditorOperationGate, createDraftIdentity } from '../editor-operation-gate';
+import { createEditorOperationGate, createDraftIdentity, createOfferSubmissionTracker } from '../editor-operation-gate';
 
 export interface OfferDraftState {
   // Step 1: Definition
@@ -231,6 +231,8 @@ export function OfferEditorProvider({
 
   // Persist the confirmed ID synchronously, even before a React render or a partial save failure.
   const [identity] = useState(() => createDraftIdentity(currentOfferId));
+  const [submissionTracker] = useState(createOfferSubmissionTracker);
+  const [submissionRecovery, setSubmissionRecovery] = useState<'none' | 'uncertain' | 'confirmed' | 'verified'>('none');
   const [initialHydration, setInitialHydration] = useState(!isSyntheticPreview && Boolean(currentOfferId));
   const [retainedItems, setRetainedItems] = useState<OfferDraftItem[] | null>(null);
   const [originalPrimary, setOriginalPrimary] = useState<OfferEvidenceDocument | null>(null);
@@ -238,9 +240,9 @@ export function OfferEditorProvider({
   const [operationGate] = useState(createEditorOperationGate);
   const [operation,setOperation] = useState<'save'|'submit'|'upload'|null>(null);
   const beginOperation = useCallback((kind:'save'|'submit'|'upload') => {
-    if (!operationGate.begin(kind)) return false;
+    if (submissionTracker.current() || !operationGate.begin(kind)) return false;
     setOperation(kind); return true;
-  }, [operationGate]);
+  }, [operationGate, submissionTracker]);
   const finishOperation = useCallback((kind:'save'|'submit'|'upload') => {
     if (operationGate.finish(kind)) setOperation(null);
   }, [operationGate]);
@@ -265,6 +267,7 @@ export function OfferEditorProvider({
   // Queries & Mutations
   const { data: businessDetail } = useBusiness(draftBusinessId);
   const versionsQuery = useOfferVersions(currentOfferId);
+  const refetchVersions = versionsQuery.refetch;
   const versions = versionsQuery.data ?? [];
   const draftVersion = versions.find((v) => v.review_status === 'draft') ?? versions[0] ?? null;
   const effectiveVersionId=savedVersionId??draftVersion?.id??null;
@@ -299,7 +302,7 @@ export function OfferEditorProvider({
 
   // Synchronize draft from server when version details load without cascading effects
   const [syncedVersionId, setSyncedVersionId] = useState<string | null>(null);
-  if (!isSyntheticPreview && !isDirty && operation === null && (!initialHydration || initialLoadReady) &&
+  if (!isSyntheticPreview && !isDirty && operation === null && !submissionTracker.current() && (!initialHydration || initialLoadReady) &&
       matchingVersion && versionDetails?.version && versionDetails.version.id !== syncedVersionId) {
     setSyncedVersionId(versionDetails.version.id);
     setRetainedItems(retainedOfferItems(versionDetails));
@@ -331,7 +334,7 @@ export function OfferEditorProvider({
   // Synchronize evidence when loaded
   const [syncedEvidenceOfferId, setSyncedEvidenceOfferId] = useState<string | null>(null);
   if (!isSyntheticPreview && currentOfferId && currentOfferId !== syncedEvidenceOfferId &&
-      evidenceQuery.isSuccess && !isDirty && operation === null && (!initialHydration || initialLoadReady)) {
+      evidenceQuery.isSuccess && !isDirty && operation === null && !submissionTracker.current() && (!initialHydration || initialLoadReady)) {
     setSyncedEvidenceOfferId(currentOfferId);
     const first = evidenceDocs.find(doc => doc.isPrimaryRequirement) ?? evidenceDocs[0] ?? null;
     setOriginalPrimary(first);
@@ -358,11 +361,13 @@ export function OfferEditorProvider({
 
   const resolveBusinessConflict = useCallback(
     (action: 'switch_and_reset' | 'keep_draft') => {
-      if (operationGate.current() !== null) return;
+      if (operationGate.current() !== null || submissionTracker.current()) return;
       if (action === 'switch_and_reset') {
         // Discard old draft, bind to newly selected business
         setDraftBusinessId(activeBusinessId);
         identity.reset();
+        submissionTracker.reset();
+        setSubmissionRecovery('none');
         setSavedVersionId(null);
         setCurrentOfferId(null);
         setInitialHydration(false);
@@ -379,11 +384,11 @@ export function OfferEditorProvider({
         setActiveBusinessId(draftBusinessId);
       }
     },
-    [activeBusinessId, draftBusinessId, setActiveBusinessId, operationGate, identity]
+    [activeBusinessId, draftBusinessId, setActiveBusinessId, operationGate, identity, submissionTracker]
   );
 
   const updateDraft = useCallback((patch: Partial<OfferDraftState>) => {
-    if (initialHydration || operationGate.current() === 'save' || operationGate.current() === 'submit') return;
+    if (initialHydration || operationGate.current() === 'save' || operationGate.current() === 'submit' || submissionTracker.current()) return;
     setDraft((prev) => {
       const next = { ...prev, ...patch };
       if (next.offerKind === 'clearance') next.isClearance = true;
@@ -398,35 +403,35 @@ export function OfferEditorProvider({
       }
       return next;
     });
-  }, [operationGate, initialHydration]);
+  }, [operationGate, initialHydration, submissionTracker]);
 
   const canRemoveLastStructuredItem = mayRemoveLastOfferItem(retainedItems?.length ?? 0, currentOfferId,
     matchingVersion && versionQuery.isSuccess && !versionQuery.isFetching,
     versionDetails?.items ?? [], versionDetails?.media ?? []);
 
   const beginStructuredItems = useCallback(() => {
-    if (initialHydration || operationGate.current() !== null || businessConflict) return;
+    if (initialHydration || operationGate.current() !== null || businessConflict || submissionTracker.current()) return;
     setRetainedItems(prev => prev ?? [defaultOfferItem(draft.offerKind, draft.title, draft.description, draft.originalPrice)]);
     setIsDirty(true);
     setErrors(prev => ({ ...prev, items: '' }));
-  }, [draft, initialHydration, operationGate, businessConflict]);
+  }, [draft, initialHydration, operationGate, businessConflict, submissionTracker]);
   const updateStructuredItem = useCallback((index: number, patch: Partial<OfferDraftItem>) => {
-    if (initialHydration || operationGate.current() !== null || businessConflict) return;
+    if (initialHydration || operationGate.current() !== null || businessConflict || submissionTracker.current()) return;
     setRetainedItems(prev => prev?.map((item,i) => i === index ? { ...item, ...patch } : item) ?? null);
     setIsDirty(true);
     setErrors(prev => ({ ...prev, items: '' }));
-  }, [initialHydration, operationGate, businessConflict]);
+  }, [initialHydration, operationGate, businessConflict, submissionTracker]);
   const addStructuredItem = useCallback(() => {
-    if (initialHydration || operationGate.current() !== null || businessConflict) return;
+    if (initialHydration || operationGate.current() !== null || businessConflict || submissionTracker.current()) return;
     setRetainedItems(prev => {
       const items = prev ?? [defaultOfferItem(draft.offerKind, draft.title, draft.description, draft.originalPrice)];
       return items.length < 50 ? [...items, newOfferItem(draft.offerKind)] : items;
     });
     setIsDirty(true);
     setErrors(prev => ({ ...prev, items: '' }));
-  }, [draft, initialHydration, operationGate, businessConflict]);
+  }, [draft, initialHydration, operationGate, businessConflict, submissionTracker]);
   const removeLastStructuredItem = useCallback(() => {
-    if (initialHydration || operationGate.current() !== null || businessConflict) return;
+    if (initialHydration || operationGate.current() !== null || businessConflict || submissionTracker.current()) return;
     // Re-evaluate using the latest state: two same-render presses must not remove
     // an earlier positional slot with media after the first removal.
     setRetainedItems(prev => prev && mayRemoveLastOfferItem(prev.length, currentOfferId,
@@ -434,7 +439,7 @@ export function OfferEditorProvider({
       versionDetails?.items ?? [], versionDetails?.media ?? []) ? prev.slice(0, -1) : prev);
     setIsDirty(true);
     setErrors(prev => ({ ...prev, items: '' }));
-  }, [initialHydration, operationGate, businessConflict, currentOfferId, matchingVersion, versionQuery.isSuccess, versionQuery.isFetching, versionDetails]);
+  }, [initialHydration, operationGate, businessConflict, currentOfferId, matchingVersion, versionQuery.isSuccess, versionQuery.isFetching, versionDetails, submissionTracker]);
 
   // Conditional Evidence Requirement Rule:
   // If reference price is provided (discount claim) or clearance is indicated, proof is strictly required.
@@ -572,6 +577,7 @@ export function OfferEditorProvider({
 
   // Save Draft Action
   const persistDraft = useCallback(async (): Promise<string | null> => {
+    if (submissionTracker.current()) return null;
     const itemError = offerItemError(retainedItems);
     if (itemError || !validOfferDecimal(draft.finalPrice, 2) || !validOfferDecimal(draft.originalPrice, 2)) {
       setActionFeedback(itemError || 'تحقق من السعر: استخدم رقمًا صالحًا بمنزلتين عشريتين كحد أقصى.');
@@ -671,6 +677,7 @@ export function OfferEditorProvider({
     initialHydration,
     retainedItems,
     originalPrimary,
+    submissionTracker,
   ]);
 
   const prepareOfferMediaUpload=useCallback(async()=>{
@@ -690,38 +697,86 @@ export function OfferEditorProvider({
     finally { finishOperation('save'); }
   }, [beginOperation,finishOperation,persistDraft]);
 
-  // Submit Offer Action
+  // Submit Offer Action. An acknowledged or ambiguous version is never
+  // implicitly saved again, even from a stale event handler.
   const submitOfferForReview = useCallback(async (): Promise<string | null> => {
     if (!beginOperation('submit')) return null;
     try {
-    // Full validation before submit
-    if (!validateStep(5)) {
-      setActionFeedback('يرجى تصحيح الأخطاء الواردة في الأقسام قبل الإرسال.');
-      return null;
-    }
+      if (!validateStep(5)) {
+        setActionFeedback('يرجى تصحيح الأخطاء الواردة في الأقسام قبل الإرسال.');
+        return null;
+      }
+      if (businessConflict) {
+        setActionFeedback('يرجى تأكيد النشاط التجاري المرتبط بهذه المسودة أولاً.');
+        return null;
+      }
+      if (isSyntheticPreview) {
+        const previewId = currentOfferId || 'dev-synthetic-offer-preview';
+        if (!submissionTracker.begin({ businessId: draftBusinessId || 'dev-synthetic-business', offerId: previewId, versionId: 'dev-synthetic-version' })) return null;
+        submissionTracker.confirm('dev-synthetic-version');
+        setSubmissionRecovery('confirmed');
+        setIsDirty(false);
+        setActionFeedback('تم إرسال العرض للمراجعة بنجاح (معاينة تجريبية).');
+        return previewId;
+      }
 
-    if (isSyntheticPreview) {
-      setIsDirty(false);
-      setActionFeedback('تم إرسال العرض للمراجعة بنجاح (معاينة تجريبية).');
-      return currentOfferId || 'dev-synthetic-offer-preview';
-    }
-
-    try {
-      // 1. First ensure latest draft state is saved
       const savedOfferId = await persistDraft();
-      if (!savedOfferId) throw new Error('تعذر إكمال حفظ بيانات العرض قبل الإرسال.');
+      const savedVersionId = identity.versionId();
+      if (!savedOfferId || !savedVersionId || !draftBusinessId ||
+          !submissionTracker.begin({ businessId: draftBusinessId, offerId: savedOfferId, versionId: savedVersionId })) {
+        setActionFeedback('تعذر تأكيد النسخة المحفوظة قبل الإرسال.');
+        return null;
+      }
 
-      // 2. Submit to administration review
-      await submitOfferMutation.mutateAsync(savedOfferId);
-      setIsDirty(false);
-      setActionFeedback('تم إرسال العرض للمراجعة بنجاح.');
-      return savedOfferId;
-    } catch (err: any) {
-      setActionFeedback(err?.message || 'تعذر إرسال العرض للمراجعة.');
-      return null;
-    }
+      try {
+        const submittedVersion = await submitOfferMutation.mutateAsync(savedOfferId);
+        if (!submissionTracker.confirm(submittedVersion)) throw new Error('Submission version mismatch');
+        setSubmissionRecovery('confirmed');
+        setIsDirty(false);
+        setActionFeedback('تم إرسال العرض للمراجعة بنجاح.');
+        return savedOfferId;
+      } catch {
+        // A rejected/lost response is not proof that the server did not commit.
+        // Do not save or submit again. Require an exact fresh server projection.
+        setSubmissionRecovery('uncertain');
+        setActionFeedback('حُفظت المسودة، لكن لم يتأكد إرسال نسختها. تحقق من حالة النسخة قبل أي محاولة جديدة.');
+        return null;
+      }
     } finally { finishOperation('submit'); }
-  }, [validateStep, isSyntheticPreview, currentOfferId, persistDraft, submitOfferMutation,beginOperation,finishOperation]);
+  }, [validateStep, businessConflict, isSyntheticPreview, currentOfferId, draftBusinessId, persistDraft, identity, submissionTracker, submitOfferMutation, beginOperation, finishOperation]);
+
+  const openSubmissionDetails = useCallback(() => {
+    const attempt = submissionTracker.current();
+    if (!attempt) return;
+    router.replace({
+      pathname: '/offers/details',
+      params: {
+        offerId: attempt.offerId,
+        ...(isSyntheticPreview ? { preview: '1', submitted: '1' } : { businessId: attempt.businessId }),
+      },
+    });
+  }, [submissionTracker, isSyntheticPreview]);
+
+  const verifySubmission = useCallback(async () => {
+    const attempt = submissionTracker.current();
+    if (!attempt || currentOfferId !== attempt.offerId || draftBusinessId !== attempt.businessId ||
+        !operationGate.begin('submit')) return;
+    setOperation('submit');
+    try {
+      const result = await refetchVersions();
+      const status = result.isError || !result.data ? 'unknown' : submissionTracker.reconcile(result.data);
+      if (status === 'unknown') {
+        setActionFeedback('تعذر تأكيد حالة النسخة المحددة. لم يُرسل أو يُحفظ أي طلب جديد.');
+        return;
+      }
+      setSubmissionRecovery('verified');
+      setActionFeedback(status === 'draft'
+        ? 'النسخة ما زالت مسودة. افتح تفاصيل العرض ثم حرر المسودة إذا أردت إرسالها من جديد.'
+        : 'تم التحقق من إرسال النسخة. افتح تفاصيل العرض لمعرفة حالة المراجعة الحالية.');
+    } catch {
+      setActionFeedback('تعذر قراءة حالة النسخة من الخادم. لم يُرسل أي طلب جديد.');
+    } finally { finishOperation('submit'); }
+  }, [submissionTracker, currentOfferId, draftBusinessId, operationGate, refetchVersions, finishOperation]);
 
   const value = useMemo<OfferEditorContextValue>(
     () => ({
@@ -797,7 +852,17 @@ export function OfferEditorProvider({
   );
 
   return <OfferEditorContext.Provider value={value}>
-    {initialHydration ? (
+    {submissionRecovery !== 'none' ? (
+      <MerchantScaffold currentTab="offers" title="حالة إرسال العرض" showBusinessSelector={false}>
+        <DataState
+          kind={operation === 'submit' ? 'loading' : submissionRecovery === 'uncertain' ? 'error' : 'empty'}
+          title={operation === 'submit' ? 'جارٍ التحقق من النسخة...' : submissionRecovery === 'uncertain' ? 'لم يتأكد إرسال النسخة' : 'تم تحديد حالة الإرسال'}
+          description={actionFeedback || 'افتح تفاصيل العرض للاطلاع على حالته الحالية.'}
+          actionLabel={submissionRecovery === 'uncertain' ? 'التحقق من حالة الإرسال' : 'فتح تفاصيل العرض'}
+          onAction={submissionRecovery === 'uncertain' ? () => { void verifySubmission(); } : openSubmissionDetails}
+        />
+      </MerchantScaffold>
+    ) : initialHydration ? (
       <MerchantScaffold currentTab="offers" title="تحرير العرض" showBusinessSelector={false}>
         <DataState
           kind={initialLoadError ? 'error' : 'loading'}
