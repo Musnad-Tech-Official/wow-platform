@@ -331,8 +331,10 @@ export function OfferPricingScreen() {
                   key={String(opt.val)}
                   accessibilityRole="button"
                   accessibilityLabel={opt.label}
+                  disabled={draft.offerKind === 'clearance' && !opt.val}
+                  accessibilityState={{ disabled: draft.offerKind === 'clearance' && !opt.val }}
                   onPress={() => updateDraft({ isClearance: opt.val })}
-                  className="flex-1 min-h-[44px] py-2 px-3 rounded-xl border items-center justify-center active:opacity-80"
+                  className="flex-1 min-h-[48px] py-2 px-3 rounded-xl border items-center justify-center active:opacity-80"
                   style={{
                     backgroundColor: isSelected
                       ? isDark
