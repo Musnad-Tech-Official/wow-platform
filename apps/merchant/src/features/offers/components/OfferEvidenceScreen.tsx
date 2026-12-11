@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View, Pressable, Image, ActivityIndicator } from 'react-native';
 import { router } from 'expo-router';
 import { ShieldCheck, FileCheck2 } from 'lucide-react-native';
-import { AppText, ToastBanner } from '@wow/ui';
+import { AppButton, AppText, ToastBanner } from '@wow/ui';
 import { useWowColors, useTheme } from '@wow/theme';
 import { wowIllustrations } from '@wow/assets';
 import { useUploadWowMedia } from '@wow/api';
@@ -252,6 +252,20 @@ export function OfferEvidenceScreen() {
           error={errors.evidence}
           disabled={isSaving || isUploadingEvidence || uploadMutation.isPending}
         />
+
+        {draft.additionalEvidenceDocuments.length > 0 && (
+          <View className="gap-2">
+            <AppText variant="label" className="text-right">مستندات إضافية محفوظة</AppText>
+            <AppText variant="caption" muted className="text-right">تظل هذه المستندات مرتبطة بالعرض ما لم تزلها صراحةً.</AppText>
+            {draft.additionalEvidenceDocuments.map(doc => (
+              <View key={doc.storageKey} className="rounded-xl border border-border p-3 gap-2">
+                <AppText className="text-right">{doc.name}</AppText>
+                <AppButton title="إزالة المستند" variant="outline" disabled={isSaving || isUploadingEvidence}
+                  onPress={() => updateDraft({ additionalEvidenceDocuments: draft.additionalEvidenceDocuments.filter(item => item.storageKey !== doc.storageKey) })} />
+              </View>
+            ))}
+          </View>
+        )}
 
         {/* Upload Progress Indicator */}
         {(uploadMutation.isPending || uploadProgress) && (
