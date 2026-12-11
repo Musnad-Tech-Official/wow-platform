@@ -554,6 +554,11 @@ test('WOW-BATCH-01: structured offer items obey deployed numeric and field limit
   const ts=require(require.resolve('typescript',{paths:[resolve(repoRoot,'apps/merchant')]}));
   const h={};
   new Function('exports',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(h);
+  assert.equal(h.normalizeOfferDecimalInput('١٢٣٫٤٥'),'123.45');
+  assert.equal(h.normalizeOfferDecimalInput('۱۲۳٫۴۵'),'123.45');
+  assert.equal(h.normalizeOfferDecimalInput('1e999'),'1e999');
+  assert.equal(h.normalizeOfferDecimalInput('-100'),'-100');
+  assert.equal(h.normalizeOfferDecimalInput('1,000'),'1,000');
   for(const v of ['0','1','999999999999.99','001.20','']) assert.equal(h.validOfferDecimal(v,2),true,v);
   for(const v of ['Infinity','NaN','1e999','-1','1.001','1000000000000','0x10']) assert.equal(h.validOfferDecimal(v,2),false,v);
   for(const v of ['0','0.000','', '1000000000','1.0001','1e3'])assert.equal(h.validOfferDecimal(v,3,true),false,v);
