@@ -9,6 +9,7 @@ import { usePublicCategories, useOfferEligibleCategories, type OfferKind } from 
 import { MerchantScaffold } from '../../navigation/MerchantScaffold';
 import { useOfferEditor } from '../context/OfferEditorContext';
 import { OfferEditorStepper } from './OfferEditorStepper';
+import { OfferItemsEditor } from './OfferItemsEditor';
 import { OfferBusinessConflictModal } from './OfferBusinessConflictModal';
 import { CategorySelectSheet } from '../../business/components/CategorySelectSheet';
 
@@ -55,6 +56,7 @@ export function OfferDefinitionScreen() {
     { kind: 'product', label: 'منتج', icon: Package },
     { kind: 'service', label: 'خدمة', icon: Wrench },
     { kind: 'bundle', label: 'حزمة', icon: Layers },
+    { kind: 'clearance', label: 'تصفية', icon: Package },
   ];
 
   const handleNext = async () => {
@@ -142,7 +144,7 @@ export function OfferDefinitionScreen() {
           <AppText variant="label" className="font-tajawal-bold text-sm text-right">
             نوع العرض <AppText style={{ color: colors.danger }}>*</AppText>
           </AppText>
-          <View className="flex-row items-center justify-between gap-2">
+          <View className="flex-row flex-wrap items-center justify-between gap-2">
             {offerTypes.map((type) => {
               const isSelected = draft.offerKind === type.kind;
               const IconComp = type.icon;
@@ -152,7 +154,7 @@ export function OfferDefinitionScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`نوع العرض: ${type.label}`}
                   onPress={() => updateDraft({ offerKind: type.kind })}
-                  className="flex-1 min-h-[48px] py-2.5 px-3 rounded-xl border flex-row items-center justify-center gap-2 active:opacity-80"
+                  className="min-h-[48px] py-2.5 px-3 rounded-xl border flex-row items-center justify-center gap-2 active:opacity-80"
                   style={{
                     backgroundColor: isSelected
                       ? isDark
@@ -160,6 +162,7 @@ export function OfferDefinitionScreen() {
                         : '#FEF08A'
                       : colors.surface,
                     borderColor: isSelected ? '#FACC15' : colors.border,
+                    width: '48%',
                     borderWidth: isSelected ? 2 : 1,
                   }}
                 >
@@ -343,6 +346,8 @@ export function OfferDefinitionScreen() {
           </View>
         </View>
       </View>
+
+      <OfferItemsEditor />
 
       {/* Category Selection BottomSheet */}
       <CategorySelectSheet
