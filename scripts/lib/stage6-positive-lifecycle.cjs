@@ -5,6 +5,7 @@
 const {createHash,randomUUID}=require('node:crypto');
 const {resolveStorageSignedUrl}=require('./resolve-storage-signed-url.cjs');
 const {assertStorageDenied}=require('./stage6-retained-storage.cjs');
+const {runObservedW08}=require('./stage6-w08-positive.cjs');
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PNG=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082','hex');
 const PROJECT='https://jfqmdnffqwkqevdhmtfi.supabase.co';
@@ -24,7 +25,7 @@ function syntheticPdf(){
  pdf+='xref\n0 '+offsets.length+'\n0000000000 65535 f \n'+offsets.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n';
  return Buffer.from(pdf);
 }
-async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcResult,requestStorage,download,setPhase=()=>{},log=()=>{}}){
+async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcResult,requestStorage,download,extension=null,setPhase=()=>{},log=()=>{}}){
  let phase='lifecycle: configuration',businessId=null,paused=false,created=false;
  const passed=[];
  const mark=n=>{phase='lifecycle: '+n;setPhase(phase);};
@@ -55,6 +56,8 @@ async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcRe
  const mediaGet=id=>call('guest','wow_public_get_offer_media',{p_offer_id:id});
  const publicHidden=async id=>{const media=await mediaGet(id);return hidden(await offerGet(id))&&hidden(await businessGet())&&ok(media)&&same(media.data,[]);};
  try{
+  if(extension!==null&&extension!=='w08')throw Error('Unknown lifecycle extension');
+  if(extension==='w08'&&(!/^user_[A-Za-z0-9]+$/.test(roles?.custB?.userId||'')||actors.some(k=>roles[k]?.userId===roles.custB.userId)))throw Error('W08 second customer scope invalid');
   if(project!==PROJECT||!/^\d{1,24}:\d{1,8}$/.test(probeNamespace||'')||actors.some(k=>!/^user_[A-Za-z0-9]+$/.test(roles?.[k]?.userId||''))||new Set(actors.map(k=>roles[k].userId)).size!==actors.length||![fixtures?.bizA,fixtures?.bizASecond,fixtures?.bizB].every(x=>UUID.test(x||''))||new Set([fixtures.bizA,fixtures.bizASecond,fixtures.bizB]).size!==3)throw Error('Scope invalid');
   mark('role-window');
   for(const [actor,role] of [['admViewer','viewer'],['admReviewer','reviewer']]){const r=await call(actor,'wow_admin_get_effective_role',{});check('role-'+actor,ok(r)&&r.data===role);}
@@ -145,13 +148,20 @@ async function runObservedLifecycle({roles,fixtures,probeNamespace,project,rpcRe
   check('public-business-logo',ok(biz)&&biz.data?.id===businessId&&biz.data.logo_url===logo&&biz.data.branches?.some(x=>x.id===branch));
   check('public-offer-media',ok(images)&&images.data?.length===1&&images.data[0].key===image&&images.data[0].is_cover===true);
   check('public-signed-media-download',await readSigned('guest','wow-offer-media',image,PNG));
+  // Explicit extension only: preserve original lifecycle scope and its 50 checks.
+  let w08=null;
+  if(extension==='w08'){
+   mark('W08 extension');
+   w08=await runObservedW08({roles,fixtures,probeNamespace,project,businessId,offerId:offer,versionId:version,branchId:branch,rpcResult,requestStorage,download,proof,
+    setPhase:n=>{phase=n;setPhase(n);},log});
+  }
   mark('pause-and-postflight');
   const pause=await call('owner','wow_set_business_pause',{p_business_id:businessId,p_pause:true});
   check('owner-pause',ok(pause)&&pause.data===true);
   paused=true;
   check('paused-business-hidden',await publicHidden(offer));
   for(const [actor,role] of [['admViewer','viewer'],['admReviewer','reviewer']]){const r=await call(actor,'wow_admin_get_effective_role',{});check('post-role-'+actor,ok(r)&&r.data===role);}
-  return {passed};
+  return extension==='w08'?{passed,w08}: {passed};
  } catch {throw Error(phase+' failed');}
  finally{
   // Never modify an identifier unless positively verified as the newly created,
