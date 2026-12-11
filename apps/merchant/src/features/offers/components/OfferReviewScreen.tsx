@@ -19,6 +19,7 @@ export function OfferReviewScreen() {
 
   const {
     draft,
+    retainedItemCount,
     saveDraft,
     submitOfferForReview,
     isSaving,
@@ -223,6 +224,7 @@ export function OfferReviewScreen() {
             <AppText variant="caption" muted className="text-right text-[11px]">
               النوع: {offerKindArabic} • الفئة: {categoryDisplayName}
             </AppText>
+            {retainedItemCount > 0 && <AppText variant="caption" muted className="text-right">البنود المحفوظة: {retainedItemCount}</AppText>}
             <AppText
               variant="caption"
               numberOfLines={2}
@@ -356,9 +358,10 @@ export function OfferReviewScreen() {
               </View>
             ) : (
               <AppText variant="caption" muted className="text-right text-[11px]">
-                لم تطلب مستندات إضافية لهذا العرض
+                {draft.additionalEvidenceDocuments.length > 0 ? 'لم يُحدد مستند رئيسي' : 'لم تطلب مستندات إضافية لهذا العرض'}
               </AppText>
             )}
+            {draft.additionalEvidenceDocuments.map(doc => <AppText key={doc.storageKey} variant="caption" muted className="text-right">{doc.name}</AppText>)}
           </View>
         </View>
       </View>

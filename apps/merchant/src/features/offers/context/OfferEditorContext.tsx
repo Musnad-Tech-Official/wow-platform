@@ -1,6 +1,8 @@
 import { randomUUID } from 'expo-crypto';
 import React, { createContext, useContext, useState, useMemo, useCallback, type PropsWithChildren } from 'react';
 import { useGlobalSearchParams } from 'expo-router';
+import { DataState } from '@wow/ui';
+import { MerchantScaffold } from '../../navigation/MerchantScaffold';
 import {
   useCreateOffer,
   useSaveOfferDraft,
@@ -10,6 +12,10 @@ import {
   useOfferEvidenceDraft,
   useSaveOfferEvidenceDraft,
   useBusiness,
+  useBusinessOffers,
+  type OfferDraftItem,
+  type OfferEvidenceDocument,
+  type OfferVersionDetails,
   type OfferDraftPayload,
   type OfferKind,
   type OfferMedia,
@@ -44,6 +50,7 @@ export interface OfferDraftState {
 
   // Step 4: Private Evidence
   evidenceFile: SelectedEvidenceFile | null;
+  additionalEvidenceDocuments: OfferEvidenceDocument[];
 }
 
 export interface OfferEditorContextValue {
@@ -52,6 +59,7 @@ export interface OfferEditorContextValue {
   offerId: string | null;
   versionId: string | null;
   media: OfferMedia[];
+  retainedItemCount: number;
   prepareOfferMediaUpload:()=>Promise<{businessId:string;versionId:string}|null>;
   isNewOffer: boolean;
   isSyntheticPreview: boolean;
@@ -117,6 +125,7 @@ const DEFAULT_DRAFT_STATE: OfferDraftState = {
   merchantAvailable: true,
   quantityOrTimeNotice: '',
   evidenceFile: null,
+  additionalEvidenceDocuments: [],
 };
 
 export const PREVIEW_OFFER_FIXTURE: OfferDraftState = {
@@ -136,6 +145,7 @@ export const PREVIEW_OFFER_FIXTURE: OfferDraftState = {
   endsAt: '2026-12-15T23:59:59.000Z',
   merchantAvailable: true,
   quantityOrTimeNotice: 'العرض متاح حتى نفاد الكمية المخصصة (50 قطعة)',
+  additionalEvidenceDocuments: [],
   evidenceFile: {
     name: 'فاتورة_شراء_المورد_وضمان_الوكيل.pdf',
     size: 245000,
@@ -144,6 +154,48 @@ export const PREVIEW_OFFER_FIXTURE: OfferDraftState = {
     isUploaded: true,
   },
 };
+
+// The current form edits offer-level fields, not arbitrary structured item rows.
+// Preserve existing structured items; only regenerate the form's own simple default item.
+export function retainedOfferItems(details: OfferVersionDetails): OfferDraftItem[] | null {
+  const items = details.items;
+  const first = items[0];
+  const v = details.version;
+  const simple = items.length === 1 && first.name === (v.title?.trim() || 'بند العرض الأساسي') &&
+    first.description === (v.description?.trim() || null) &&
+    first.item_type === (v.offer_kind === 'service' ? 'service' : 'product') &&
+    !first.brand && !first.model && Number(first.quantity) === 1 && first.unit === 'piece' &&
+    String(first.reference_value) === String(v.original_price) && first.attributes.length === 0;
+  if (!items.length || simple) return null;
+  return items.map(item => ({
+    item_type: item.item_type,
+    name: item.name,
+    description: item.description,
+    brand: item.brand,
+    model: item.model,
+    quantity: item.quantity,
+    unit: item.unit,
+    reference_value: item.reference_value,
+    attributes: item.attributes.map(attribute => ({ name: attribute.name, value: attribute.value })),
+  }));
+}
+
+export function buildEditorEvidenceDocuments(
+  file: SelectedEvidenceFile | null,
+  originalPrimary: OfferEvidenceDocument | null,
+  additional: OfferEvidenceDocument[],
+): OfferEvidenceDocument[] {
+  const selected = file?.isUploaded && file.storageKey ? [{
+    storageKey: file.storageKey,
+    name: file.name,
+    size: file.size,
+    mimeType: file.mimeType,
+    isPrimaryRequirement: file.storageKey === originalPrimary?.storageKey
+      ? originalPrimary.isPrimaryRequirement ?? false
+      : true,
+  }] : [];
+  return [...selected, ...additional];
+}
 
 export function OfferEditorProvider({
   children,
@@ -173,6 +225,9 @@ export function OfferEditorProvider({
 
   // Persist the confirmed ID synchronously, even before a React render or a partial save failure.
   const [identity] = useState(() => createDraftIdentity(currentOfferId));
+  const [initialHydration, setInitialHydration] = useState(!isSyntheticPreview && Boolean(currentOfferId));
+  const [retainedItems, setRetainedItems] = useState<OfferDraftItem[] | null>(null);
+  const [originalPrimary, setOriginalPrimary] = useState<OfferEvidenceDocument | null>(null);
   const [savedVersionId,setSavedVersionId]=useState<string|null>(null);
   const [operationGate] = useState(createEditorOperationGate);
   const [operation,setOperation] = useState<'save'|'submit'|'upload'|null>(null);
@@ -203,11 +258,33 @@ export function OfferEditorProvider({
 
   // Queries & Mutations
   const { data: businessDetail } = useBusiness(draftBusinessId);
-  const { data: versions = [] } = useOfferVersions(currentOfferId);
+  const versionsQuery = useOfferVersions(currentOfferId);
+  const versions = versionsQuery.data ?? [];
   const draftVersion = versions.find((v) => v.review_status === 'draft') ?? versions[0] ?? null;
   const effectiveVersionId=savedVersionId??draftVersion?.id??null;
-  const { data: versionDetails } = useOfferVersionDetails(effectiveVersionId);
-  const { data: evidenceDocs = [] } = useOfferEvidenceDraft(currentOfferId);
+  const versionQuery = useOfferVersionDetails(effectiveVersionId);
+  const versionDetails = versionQuery.data;
+  const evidenceQuery = useOfferEvidenceDraft(currentOfferId);
+  const evidenceDocs = evidenceQuery.data ?? [];
+  const emptyVersionOfferQuery = useBusinessOffers(
+    initialHydration && versionsQuery.isSuccess && !draftVersion ? draftBusinessId : null,
+  );
+  const matchingVersion = Boolean(versionDetails?.version &&
+    versionDetails.version.id === effectiveVersionId &&
+    versionDetails.version.offer_id === currentOfferId &&
+    versionDetails.version.business_id === draftBusinessId);
+  const initialScopeReady = Boolean(draftBusinessId && (
+    draftVersion
+      ? versionQuery.isSuccess && !versionQuery.isFetching && matchingVersion
+      : emptyVersionOfferQuery.isSuccess && !emptyVersionOfferQuery.isFetching &&
+        emptyVersionOfferQuery.data?.some(offer => offer.id === currentOfferId && offer.business_id === draftBusinessId)
+  ));
+  const initialLoadReady = versionsQuery.isSuccess && !versionsQuery.isFetching &&
+    evidenceQuery.isSuccess && !evidenceQuery.isFetching && initialScopeReady;
+  const initialLoadError = versionsQuery.isError || evidenceQuery.isError ||
+    Boolean(draftVersion && (versionQuery.isError || (versionQuery.isSuccess && !versionQuery.isFetching && draftBusinessId && !matchingVersion))) ||
+    Boolean(!draftVersion && versionsQuery.isSuccess && (emptyVersionOfferQuery.isError ||
+      (emptyVersionOfferQuery.isSuccess && !emptyVersionOfferQuery.isFetching && !initialScopeReady)));
 
   const createOfferMutation = useCreateOffer();
   const saveDraftMutation = useSaveOfferDraft();
@@ -216,8 +293,10 @@ export function OfferEditorProvider({
 
   // Synchronize draft from server when version details load without cascading effects
   const [syncedVersionId, setSyncedVersionId] = useState<string | null>(null);
-  if (!isSyntheticPreview && !isDirty && versionDetails?.version && versionDetails.version.id !== syncedVersionId) {
+  if (!isSyntheticPreview && !isDirty && operation === null && (!initialHydration || initialLoadReady) &&
+      matchingVersion && versionDetails?.version && versionDetails.version.id !== syncedVersionId) {
     setSyncedVersionId(versionDetails.version.id);
+    setRetainedItems(retainedOfferItems(versionDetails));
     const v = versionDetails.version;
     setDraft((prev) => ({
       ...prev,
@@ -239,30 +318,28 @@ export function OfferEditorProvider({
       startsAt: v.starts_at ?? prev.startsAt,
       endsAt: v.ends_at ?? prev.endsAt,
       quantityOrTimeNotice: v.stock_or_condition_notice ?? prev.quantityOrTimeNotice,
-      selectedBranchIds: versionDetails.branches.length > 0
-        ? versionDetails.branches.map((b) => b.branch_id)
-        : prev.selectedBranchIds,
+      selectedBranchIds: versionDetails.branches.map((b) => b.branch_id),
     }));
   }
 
   // Synchronize evidence when loaded
   const [syncedEvidenceOfferId, setSyncedEvidenceOfferId] = useState<string | null>(null);
-  if (!isSyntheticPreview && currentOfferId && currentOfferId !== syncedEvidenceOfferId && evidenceDocs.length > 0) {
+  if (!isSyntheticPreview && currentOfferId && currentOfferId !== syncedEvidenceOfferId &&
+      evidenceQuery.isSuccess && !isDirty && operation === null && (!initialHydration || initialLoadReady)) {
     setSyncedEvidenceOfferId(currentOfferId);
-    if (!draft.evidenceFile) {
-      const first = evidenceDocs[0];
-      setDraft((prev) => ({
-        ...prev,
-        evidenceFile: {
-          name: first.name,
-          size: first.size,
-          mimeType: first.mimeType,
-          storageKey: first.storageKey,
-          isUploaded: true,
-        },
-      }));
-    }
+    const first = evidenceDocs.find(doc => doc.isPrimaryRequirement) ?? evidenceDocs[0] ?? null;
+    setOriginalPrimary(first);
+    setDraft((prev) => ({
+      ...prev,
+      evidenceFile: first ? {
+        name: first.name, size: first.size, mimeType: first.mimeType,
+        storageKey: first.storageKey, isUploaded: true,
+      } : null,
+      additionalEvidenceDocuments: evidenceDocs.filter(doc => doc.storageKey !== first?.storageKey),
+    }));
   }
+  // Do not mount editable screens until the exact existing draft and its evidence are loaded.
+  if (initialHydration && initialLoadReady) setInitialHydration(false);
 
   // Business Switch Conflict Detection:
   // If user switches activeBusinessId via header to another business while editing this draft,
@@ -282,6 +359,11 @@ export function OfferEditorProvider({
         identity.reset();
         setSavedVersionId(null);
         setCurrentOfferId(null);
+        setInitialHydration(false);
+        setSyncedVersionId(null);
+        setSyncedEvidenceOfferId(null);
+        setRetainedItems(null);
+        setOriginalPrimary(null);
         setDraft(DEFAULT_DRAFT_STATE);
         setIsDirty(false);
         setErrors({});
@@ -295,7 +377,7 @@ export function OfferEditorProvider({
   );
 
   const updateDraft = useCallback((patch: Partial<OfferDraftState>) => {
-    if (operationGate.current() === 'save' || operationGate.current() === 'submit') return;
+    if (initialHydration || operationGate.current() === 'save' || operationGate.current() === 'submit') return;
     setDraft((prev) => ({ ...prev, ...patch }));
     setIsDirty(true);
     // Clear field errors on change
@@ -306,7 +388,7 @@ export function OfferEditorProvider({
       }
       return next;
     });
-  }, [operationGate]);
+  }, [operationGate, initialHydration]);
 
   // Conditional Evidence Requirement Rule:
   // If reference price is provided (discount claim) or clearance is indicated, proof is strictly required.
@@ -449,6 +531,10 @@ export function OfferEditorProvider({
       return currentOfferId || 'dev-synthetic-offer-preview';
     }
 
+    if (initialHydration) {
+      setActionFeedback('يجب تحميل المسودة ومستنداتها المحفوظة قبل إجراء أي تعديل.');
+      return null;
+    }
     if (!draftBusinessId || businessConflict) {
       setActionFeedback('يرجى تأكيد النشاط التجاري المرتبط بهذه المسودة أولاً.');
       return null;
@@ -496,7 +582,7 @@ export function OfferEditorProvider({
         stock_or_condition_notice: draft.quantityOrTimeNotice.trim() || null,
         starts_at: offerDateTimestamp(draft.startsAt, false),
         ends_at: offerDateTimestamp(draft.endsAt, true),
-        items: [
+        items: retainedItems ?? [
           {
             item_type: draft.offerKind === 'service' ? 'service' : 'product',
             name: draft.title.trim() || 'بند العرض الأساسي',
@@ -519,15 +605,7 @@ export function OfferEditorProvider({
       // successful draft save when private evidence persistence fails.
       await saveEvidenceMutation.mutateAsync({
         offerId: targetOfferId,
-        documents: draft.evidenceFile?.isUploaded && draft.evidenceFile.storageKey
-          ? [{
-              storageKey: draft.evidenceFile.storageKey,
-              name: draft.evidenceFile.name,
-              size: draft.evidenceFile.size,
-              mimeType: draft.evidenceFile.mimeType,
-              isPrimaryRequirement: true,
-            }]
-          : [],
+        documents: buildEditorEvidenceDocuments(draft.evidenceFile, originalPrimary, draft.additionalEvidenceDocuments),
       });
 
       setIsDirty(false);
@@ -547,6 +625,9 @@ export function OfferEditorProvider({
     saveEvidenceMutation,
     businessConflict,
     identity,
+    initialHydration,
+    retainedItems,
+    originalPrimary,
   ]);
 
   const prepareOfferMediaUpload=useCallback(async()=>{
@@ -605,6 +686,7 @@ export function OfferEditorProvider({
       offerId: currentOfferId,
       versionId:effectiveVersionId,
       media:versionDetails?.version.id===effectiveVersionId?versionDetails.media:[],
+      retainedItemCount: retainedItems?.length ?? 0,
       prepareOfferMediaUpload,
       isNewOffer: !currentOfferId,
       isSyntheticPreview,
@@ -633,6 +715,7 @@ export function OfferEditorProvider({
       currentOfferId,
       effectiveVersionId,
       versionDetails,
+      retainedItems,
       prepareOfferMediaUpload,
       isSyntheticPreview,
       draft,
@@ -659,7 +742,23 @@ export function OfferEditorProvider({
     ]
   );
 
-  return <OfferEditorContext.Provider value={value}>{children}</OfferEditorContext.Provider>;
+  return <OfferEditorContext.Provider value={value}>
+    {initialHydration ? (
+      <MerchantScaffold currentTab="offers" title="تحرير العرض" showBusinessSelector={false}>
+        <DataState
+          kind={initialLoadError ? 'error' : 'loading'}
+          title={initialLoadError ? 'تعذّر تحميل المسودة المحفوظة' : 'جارٍ تحميل المسودة المحفوظة...'}
+          description={initialLoadError ? 'لم يتم تأكيد بيانات العرض أو مستنداته. لم تُجرَ أي تعديلات.' : 'نستعيد بيانات العرض والمستندات قبل السماح بالتعديل.'}
+          actionLabel="إعادة المحاولة"
+          onAction={() => {
+            if (currentOfferId) { void versionsQuery.refetch(); void evidenceQuery.refetch(); }
+            if (effectiveVersionId) void versionQuery.refetch();
+            if (draftBusinessId && !draftVersion && versionsQuery.isSuccess) void emptyVersionOfferQuery.refetch();
+          }}
+        />
+      </MerchantScaffold>
+    ) : children}
+  </OfferEditorContext.Provider>;
 }
 
 export function useOfferEditor(): OfferEditorContextValue {
