@@ -524,6 +524,8 @@ test('WOW-BATCH-01: merchant team, billing and profile writes lock synchronous d
         setActionSuccess: noop, setActionError: noop, setTimeout: noop, setRequestModalOpen: noop,
         isPaidActive: false, activateTrialMutation: mut('trial', 'trial'), paymentAlreadySubmitted: false,
         selectedPlan: 'BASIC', requestPaidMutation: mut('subscription', 'sub'),
+        acknowledgedRequest: { current: null }, paymentUnconfirmed: { current: false },
+        refetchBilling: async () => ({ isError: false, data: { business_id: 'biz', subscriptions: [], payments: [] } }),
         paymentRef: 'synthetic reference', submitPaymentMutation: mut('payment', 'payment') },
       { activeBusinessId: 'biz', isOwner: true, submittingRev: false, setSubmittingRev: noop,
         setRevSuccessMsg: noop, setRevErrorMsg: noop, isSyntheticPreview: false, setTimeout: noop,
@@ -549,5 +551,79 @@ test('WOW-BATCH-01: merchant team, billing and profile writes lock synchronous d
     await h();
     assert.deepEqual(calls.slice(before), expected);
     assert.equal(lock.current, 'success');
+  }
+});
+
+
+test('WOW-BATCH-01: revoke confirmation dispatches once, blocks stale success and allows a failed retry', async () => {
+  const source = read('apps/merchant/src/features/team/components/MerchantTeamScreen.tsx');
+  const start = source.indexOf('  const handleConfirmRevoke = async () => {');
+  const end = source.indexOf('\n  };', start) + 5;
+  assert(start >= 0 && end > start);
+  const code = source.slice(start, end).replace(/catch \(err: unknown\)/g, 'catch (err)');
+  const noop = () => {};
+  let calls = 0, release, fail = false;
+  const pending = new Promise(resolve => { release = resolve; });
+  const lock = { current: 'idle' };
+  const args = { targetMember: { user_id: 'user_Test', role: 'employee', status: 'active' },
+    activeBusinessId: 'biz', isOwner: true, isSyntheticPreview: false, revokeModalOpen: true,
+    revokeStatus: lock, setRevoking: noop, setRevokeSuccess: noop, setRevokeError: noop,
+    setTimeout: noop, setRevokeModalOpen: noop,
+    setAccessMutation: { mutateAsync: async () => { calls++; await pending; if (fail) throw Error('synthetic'); } } };
+  const make = changes => { const a = { ...args, ...changes }; return new Function(...Object.keys(a), code + '\nreturn handleConfirmRevoke;')(...Object.values(a)); };
+  const h = make({});
+  const a = h(), b = h();
+  try { assert.equal(calls, 1); assert.equal(lock.current, 'pending'); }
+  finally { release(); await Promise.all([a,b]); }
+  await h(); assert.equal(calls, 1); assert.equal(lock.current, 'success');
+  lock.current = 'idle'; fail = true; await h(); assert.equal(lock.current, 'idle');
+  fail = false; await h(); assert.equal(calls, 3); assert.equal(lock.current, 'success');
+  lock.current = 'idle';
+  await make({isOwner:false})(); await make({revokeModalOpen:false})(); await make({targetMember:{role:'employee',status:'revoked'}})();
+  assert.equal(calls, 3);
+  assert.match(source, /MerchantTeamScreenContent key=\{activeBusinessId/);
+});
+
+test('WOW-BATCH-01: acknowledged branch save cannot submit another revision from stale confirmation', async () => {
+  const source = read('apps/merchant/src/features/branches/components/MerchantBranchEditorScreen.tsx');
+  const start=source.indexOf('  const handleSave = async () => {'), end=source.indexOf('\n  };',start)+5;
+  assert(start>=0&&end>start);
+  const code=source.slice(start,end).replace(/catch \(err: unknown\)/g,'catch (err)');
+  const noop=()=>{};
+  let count=0,fail=false;
+  const committed={current:false},busy={current:false};
+  const args={saving:false,busy,committed,name:'Branch',city:'City',addressLine:'Test address',district:'',lat:'',lon:'',
+    isEditMode:true,branchId:'br',initialBranch:{status:'approved'},businessId:'biz',setFormError:noop,setFormSuccess:noop,
+    setSaving:noop,isSyntheticPreview:false,setTimeout:noop,onBack:noop,businessApproved:true,onReview:noop,
+    submitProfileRevision:{mutateAsync:async()=>{count++;if(fail)throw Error('synthetic');}},
+    updateBranchMutation:{mutateAsync:async()=>true},createdBranchId:{current:null},createBranchMutation:{mutateAsync:async()=>{throw Error('unexpected');}}};
+  const h=new Function(...Object.keys(args),code+'\nreturn handleSave;')(...Object.values(args));
+  fail=true;await h();assert.equal(committed.current,false);assert.equal(busy.current,false);
+  fail=false;await Promise.all([h(),h()]);await h();assert.equal(count,2);assert.equal(committed.current,true);
+});
+
+test('WOW-BATCH-01: partial billing success reconciles before retry, preserving exact subscription and avoiding a recorded payment', async () => {
+  const source=read('apps/merchant/src/features/subscription/components/MerchantSubscriptionScreen.tsx');
+  const start=source.indexOf('  const handleExecuteAction = async () => {'),end=source.indexOf('\n  };',start)+5;
+  assert(start>=0&&end>start);
+  const code=source.slice(start,end).replace(/catch \(err: unknown\)/g,'catch (err)');
+  const noop=()=>{};
+  for(const scenario of ['payment-failed','payment-committed','request-committed','refresh-failed','wrong-business']){
+    const calls=[],lock={current:'idle'},acknowledgedRequest={current:null},paymentUnconfirmed={current:false};
+    let stored=null,payments=[],first=true;
+    const args={submitting:false,submissionStatus:lock,isOwner:true,activeBusinessId:'biz',isSyntheticPreview:false,
+      billingLoading:false,billingError:null,billing:{},hasTrial:true,pendingPaid:null,plansLoading:false,plansError:null,selectedPlanAvailable:true,
+      setSubmitting:noop,setActionSuccess:noop,setActionError:noop,setTimeout:noop,setRequestModalOpen:noop,isPaidActive:false,activateTrialMutation:{mutateAsync:noop},
+      paymentAlreadySubmitted:false,selectedPlan:'BASIC',paymentRef:'synthetic',acknowledgedRequest,paymentUnconfirmed,
+      requestPaidMutation:{mutateAsync:async()=>{calls.push('request');stored={id:'sub',kind:'paid',status:'pending',plan_snapshot:{code:'BASIC'}};if(scenario==='request-committed')throw Error('lost response');return 'sub';}},
+      submitPaymentMutation:{mutateAsync:async input=>{calls.push('payment:'+input.subscriptionId);if(first){if(scenario==='payment-committed')payments=[{subscription_id:'sub',status:'submitted'}];throw Error('lost response');}return 'pay';}},
+      refetchBilling:async()=>{calls.push('refresh');return {isError:scenario==='refresh-failed',data:{business_id:scenario==='wrong-business'?'other':'biz',subscriptions:stored?[stored]:[],payments}};}};
+    const h=new Function(...Object.keys(args),code+'\nreturn handleExecuteAction;')(...Object.values(args));
+    await h();first=false;await h();
+    assert.equal(calls.filter(x=>x==='request').length,1,scenario);
+    assert.equal(calls.filter(x=>x==='refresh').length,1,scenario);
+    assert.equal(calls.filter(x=>x==='payment:sub').length,scenario==='payment-failed'?2:scenario==='request-committed'?1:1,scenario);
+    if(scenario==='payment-failed'||scenario==='request-committed')assert.equal(lock.current,'success');
+    else assert.equal(lock.current,'idle');
   }
 });
