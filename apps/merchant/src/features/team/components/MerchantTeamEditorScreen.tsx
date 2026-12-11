@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, TextInput, Pressable, Modal } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
@@ -53,6 +53,7 @@ function TeamEditorForm({
   const [confirmedScope, setConfirmedScope] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const submissionStatus = useRef<'idle' | 'pending' | 'success'>('idle');
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
@@ -80,7 +81,7 @@ function TeamEditorForm({
   const branchCount = selectedBranchIds.length;
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || submissionStatus.current !== 'idle') return;
     if (isEditMode && (!initialMember || employeeIdentifier.trim() !== initialMember.user_id)) {
       setFormError('لا يمكن تغيير هوية الموظف عند تعديل التفويض.');
       return;
@@ -110,12 +111,14 @@ function TeamEditorForm({
       return;
     }
 
+    submissionStatus.current = 'pending';
     setFormError(null);
     setFormSuccess(null);
     setSaving(true);
 
     try {
       if (isSyntheticPreview) {
+        submissionStatus.current = 'success';
         setFormSuccess('تم حفظ التفويض بنجاح (معاينة)');
         setTimeout(() => onBack(), 1000);
         return;
@@ -134,11 +137,13 @@ function TeamEditorForm({
         branchIds: selectedBranchIds,
       });
 
+      submissionStatus.current = 'success';
       setFormSuccess('تم حفظ التفويض واعتماد الصلاحيات بنجاح.');
       setTimeout(() => onBack(), 1200);
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : 'تعذر حفظ التفويض.');
     } finally {
+      if (submissionStatus.current === 'pending') submissionStatus.current = 'idle';
       setSaving(false);
     }
   };
@@ -428,7 +433,7 @@ function TeamEditorForm({
             title={saving ? 'جارٍ الحفظ...' : 'حفظ التفويض'}
             variant="primary"
             size="lg"
-            disabled={saving}
+            disabled={saving || Boolean(formSuccess)}
             onPress={handleSave}
           />
         </View>
@@ -438,7 +443,7 @@ function TeamEditorForm({
             title="إلغاء"
             variant="secondary"
             size="lg"
-            disabled={saving}
+            disabled={saving || Boolean(formSuccess)}
             onPress={handleCancel}
           />
         </View>
