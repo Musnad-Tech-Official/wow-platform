@@ -631,3 +631,40 @@ test('WOW-BATCH-01: partial billing success reconciles before retry, preserving 
     else assert.equal(lock.current,'idle');
   }
 });
+
+
+test('WOW-BATCH-01: latest rejected revision stays selectable without substituting historical approvals or wrong scope', () => {
+  const ts=require(require.resolve('typescript',{paths:[resolve(repoRoot,'apps/merchant')]}));
+  const h={};
+  new Function('exports',ts.transpileModule(read('apps/merchant/src/features/offers/offer-detail-versions.ts'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+  }).outputText)(h);
+  const base={business_id:'biz',offer_id:'offer'};
+  const older={...base,id:'v1',version_no:1,review_status:'approved'};
+  const approved={...base,id:'v2',version_no:2,review_status:'approved'};
+  const rejected={...base,id:'v3',version_no:3,review_status:'rejected'};
+  const pending={...base,id:'v4',version_no:4,review_status:'pending'};
+  const draft={...base,id:'v5',version_no:5,review_status:'draft'};
+  const select=(rows,current='v2')=>h.selectOfferDetailVersions(rows,'biz','offer',current);
+  assert.deepEqual(select([older,rejected,approved]),{publishedVersion:approved,pendingVersion:rejected});
+  assert.deepEqual(select([older,rejected,approved,pending]),{publishedVersion:approved,pendingVersion:pending});
+  assert.deepEqual(select([older,rejected,approved,draft]),{publishedVersion:approved,pendingVersion:draft});
+  assert.deepEqual(select([older,approved,{...rejected,business_id:'other'},{...pending,offer_id:'other'}]),{publishedVersion:approved,pendingVersion:null});
+  assert.deepEqual(select([older,approved],'missing'),{publishedVersion:null,pendingVersion:null});
+  assert.deepEqual(select([older,approved,{...rejected,id:'old-rejection',version_no:1}]),{publishedVersion:approved,pendingVersion:null});
+  assert.deepEqual(select([rejected],null),{publishedVersion:null,pendingVersion:rejected});
+  assert.equal(h.offerRevisionReviewStatus('rejected','needs_info'),'needs_changes');
+  assert.equal(h.offerRevisionReviewStatus('rejected','rejected'),'rejected');
+  assert.equal(h.offerRevisionReviewStatus('rejected',null),'rejected');
+  assert.equal(h.offerRevisionReviewStatus('approved','needs_info'),'approved');
+  assert.equal(h.offerRevisionReviewStatus(null,null),'unknown');
+  const screen=read('apps/merchant/src/features/offers/components/OfferDetailsScreen.tsx');
+  assert.match(screen,/item.id === offerId && item.business_id === effectiveBusinessId/);
+  assert.match(screen,/selectOfferDetailVersions\(/);
+  assert.match(screen,/offerRevisionReviewStatus\(activeVersion\?\.review_status/);
+  assert.match(screen,/reviewNotesQuery\.isError/);
+  assert.match(screen,/reviewNotesQuery\.isPending/);
+  assert.match(screen,/!scopeReady \|\| !activeVersion/);
+  assert.match(screen,/النسخة التي لم تعتمد/);
+  assert.match(screen,/إعادة تحميل ملاحظات المراجعة/);
+});

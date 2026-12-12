@@ -718,6 +718,38 @@ test('PLAYWRIGHT ACCESSIBILITY: offer review step targets fit without overlap at
 });
 
 
+test('PLAYWRIGHT FUNCTIONAL: latest rejected revision remains visible with its own review note', async () => {
+  for (const colorScheme of ['light', 'dark']) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme });
+    const writes = [];
+    const errors = [];
+    try {
+      const page = await context.newPage();
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('request', request => {
+        const u = new URL(request.url());
+        const method = request.method();
+        if ((/\/rest\/v1\//.test(u.pathname) && (['PATCH', 'PUT', 'DELETE'].includes(method) || (method === 'POST' && !u.pathname.includes('/rpc/')))) ||
+            (method === 'POST' && /\/rest\/v1\/rpc\/wow_(?:create|update|delete|save|submit|set|approve|reject|upload|attach)/.test(u.pathname)) ||
+            (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && /\/storage\/v1\/object\//.test(u.pathname) && !u.pathname.includes('/sign/'))) writes.push(method + ' ' + u.pathname);
+      });
+      await openPreview(page, new URL('/offers/details?preview=1&reviewPreview=needs_info', origin));
+      const note = page.getByText('يرجى توضيح تفاصيل الضمان (معاينة تجريبية).', { exact: true });
+      await page.getByRole('button', { name: 'النسخة التي لم تعتمد', exact: true }).click();
+      await page.getByText('يحتاج تعديل', { exact: true }).first().waitFor({ state: 'visible' });
+      await page.getByText('تعديل العرض الذي يحتاج معلومات إضافية', { exact: true }).first().waitFor({ state: 'visible' });
+      await note.waitFor({ state: 'visible' });
+      await page.getByRole('button', { name: 'النسخة المعتمدة', exact: true }).click();
+      await page.getByText('معتمد', { exact: true }).first().waitFor({ state: 'visible' });
+      await note.waitFor({ state: 'hidden' });
+      assert.deepEqual(writes, [], 'review revision inspection must not mutate cloud data');
+      assert.deepEqual(errors, [], 'review revision inspection must not throw');
+    } finally {
+      await context.close();
+    }
+  }
+});
+
 test('PLAYWRIGHT FUNCTIONAL: offer editor validates and preserves draft across all five preview steps', async () => {
   for (const colorScheme of ['light', 'dark']) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme });
