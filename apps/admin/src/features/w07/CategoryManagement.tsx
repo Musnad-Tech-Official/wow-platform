@@ -9,6 +9,7 @@ import {
 import { AppButton, AppText, Badge, Card } from '@wow/ui';
 import { useTheme, useWowColors } from '@wow/theme';
 import type { AdminRole } from '../auth/admin-access';
+import { createDecisionConfirmation } from './decision-confirmation';
 import {
   canSubmitW06Decision, W06Header, W06Message, w06ErrorMessage,
 } from '../w06/W06Shared';
@@ -68,22 +69,34 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
   const [primaryId, setPrimaryId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [confirmAssign, setConfirmAssign] = useState(false);
+  const [categoryConfirmation] = useState(createDecisionConfirmation);
+  const [assignmentConfirmation] = useState(createDecisionConfirmation);
+  const writePending = () => categoryConfirmation.isPending() || assignmentConfirmation.isPending();
+  const invalidateCategory = () => { categoryConfirmation.invalidate(); setConfirmCategory(false); };
+  const invalidateAssignment = () => { assignmentConfirmation.invalidate(); setConfirmAssign(false); };
   const selectableCategories = categories.filter((category) => category.is_active &&
     (!category.parent_id || categories.some((parent) =>
       parent.id === category.parent_id && parent.is_active)));
   const parsedSortOrder = Number(sortOrder);
   const validCategory = canEditCategories && isSlug(slug.trim()) &&
     nameAr.trim().length >= 2 && Number.isInteger(parsedSortOrder) &&
-    parsedSortOrder >= 0 && parsedSortOrder <= 100000 && !edit.isPending;
+    parsedSortOrder >= 0 && parsedSortOrder <= 100000 && !edit.isPending && !assign.isPending &&
+    categoriesQuery.isSuccess && !categoriesQuery.isFetching;
   // Do not silently delete assignments omitted from the active-category picker.
   const hiddenAssignmentIds = (selectedBusiness?.category_ids ?? []).filter((id) =>
     !selectableCategories.some((category) => category.id === id));
   const validAssignment = canAssign && hiddenAssignmentIds.length === 0 &&
     selectedBusiness?.business_status === 'approved' && assigned.length > 0 &&
     assigned.length <= 12 && primaryId !== null && assigned.includes(primaryId) &&
-    reason.trim().length >= 10 && reason.trim().length <= 1000 && !assign.isPending;
+    reason.trim().length >= 10 && reason.trim().length <= 1000 && !assign.isPending && !edit.isPending &&
+    categoriesQuery.isSuccess && !categoriesQuery.isFetching && businessesQuery.isSuccess && !businessesQuery.isFetching &&
+    assigned.every(id => selectableCategories.some(category => category.id === id));
+  const categoryKey = JSON.stringify([role, editId, slug.trim(), nameAr.trim(), nameEn.trim(), parentId, parsedSortOrder, active, categoriesQuery.dataUpdatedAt]);
+  const assignmentKey = JSON.stringify([role, selectedBusiness?.business_id, assigned, primaryId, reason.trim(), categoriesQuery.dataUpdatedAt, businessesQuery.dataUpdatedAt]);
 
   function beginEdit(category: AdminCategory | null) {
+    if (writePending()) return;
+    invalidateCategory();
     setEditId(category?.id ?? null);
     setSlug(category?.slug ?? '');
     setNameAr(category?.name_ar ?? '');
@@ -96,6 +109,8 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
   }
 
   function chooseBusiness(business: AdminBusinessCategoryRow) {
+    if (writePending()) return;
+    invalidateAssignment();
     const known = business.category_ids.filter((id) =>
       selectableCategories.some((category) => category.id === id));
     setSelectedBusiness(business);
@@ -108,6 +123,8 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
   }
 
   function toggleCategory(id: string) {
+    if (writePending()) return;
+    invalidateAssignment();
     setAssigned((previous) => {
       const next = previous.includes(id) ? previous.filter((value) => value !== id) :
         previous.length >= 12 ? previous : [...previous, id];
@@ -118,20 +135,24 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
   }
 
   async function saveCategory() {
-    if (!validCategory || !confirmCategory) return;
+    if (!validCategory || !confirmCategory || writePending() || !categoryConfirmation.begin(categoryKey)) return;
     try {
       await edit.mutateAsync({
         id: editId, slug: slug.trim(), nameAr: nameAr.trim(),
         nameEn: nameEn.trim() || null, parentId, sortOrder: parsedSortOrder, active,
       });
+      categoryConfirmation.finish();
       beginEdit(null);
     } catch {
-      setConfirmCategory(false);
+      invalidateCategory();
+    } finally {
+      categoryConfirmation.finish();
+      invalidateAssignment();
     }
   }
 
   async function saveAssignment() {
-    if (!validAssignment || !confirmAssign || !selectedBusiness) return;
+    if (!validAssignment || !confirmAssign || !selectedBusiness || writePending() || !assignmentConfirmation.begin(assignmentKey)) return;
     try {
       await assign.mutateAsync({
         businessId: selectedBusiness.business_id,
@@ -145,7 +166,10 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
       setReason('');
       setConfirmAssign(false);
     } catch {
-      setConfirmAssign(false);
+      invalidateAssignment();
+    } finally {
+      assignmentConfirmation.finish();
+      invalidateCategory();
     }
   }
 
@@ -153,8 +177,8 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
     placeholder = '', enabled = true) => (
     <View className="gap-1 flex-1">
       <AppText variant="caption" muted className="text-xs text-right">{label}</AppText>
-      <TextInput value={value} onChangeText={(text) => { change(text); setConfirmCategory(false); }}
-        editable={enabled} accessibilityLabel={label} placeholder={placeholder}
+      <TextInput value={value} onChangeText={(text) => { if (writePending()) return; invalidateCategory(); change(text); }}
+        editable={enabled && !edit.isPending && !assign.isPending} accessibilityLabel={label} placeholder={placeholder}
         placeholderTextColor={colors.mutedForeground}
         className="rounded-xl border border-border bg-background p-3 text-right font-tajawal"
         style={{ color: colors.foreground, minHeight: 44 }} />
@@ -221,7 +245,7 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
                       }))].map((parent) => (
                         <Pressable key={parent.id ?? 'root'} accessibilityRole="button"
                           accessibilityState={{ selected: parentId === parent.id }}
-                          onPress={() => { setParentId(parent.id); setConfirmCategory(false); }}
+                          onPress={() => { if (writePending()) return; invalidateCategory(); setParentId(parent.id); }}
                           className={'rounded-xl border px-3 py-2 ' +
                             (parentId === parent.id ? (isDark ? 'border-[#FACC15] bg-[#422E12]' : 'border-[#FACC15] bg-[#FEF3C7]') : 'border-border')}>
                           <AppText className="font-tajawal-medium text-xs text-right">{parent.name_ar}</AppText>
@@ -229,13 +253,13 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
                       ))}
                   </View>
                   <ToggleRow label="التصنيف نشط" checked={active}
-                    onPress={() => { setActive((value) => !value); setConfirmCategory(false); }} />
+                    onPress={() => { if (writePending()) return; invalidateCategory(); setActive((value) => !value); }} />
                 </View>
                 {edit.isError && <W06Message kind="error" title="فشل حفظ التصنيف"
                   detail={w06ErrorMessage(edit.error)} />}
                 <ToggleRow label="أؤكد حفظ هذا التعديل الإداري" checked={confirmCategory}
                   disabled={!validCategory}
-                  onPress={() => setConfirmCategory((value) => !value)} />
+                  onPress={() => { if (writePending()) return; if (confirmCategory) invalidateCategory(); else { categoryConfirmation.arm(categoryKey); setConfirmCategory(true); } }} />
                 <AppButton title={edit.isPending ? 'جارٍ الحفظ…' : 'حفظ التصنيف'}
                   disabled={!validCategory || !confirmCategory}
                   onPress={() => void saveCategory()} />
@@ -253,7 +277,8 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
         <View className="flex-row items-center gap-2 border border-border rounded-xl p-2.5">
           <Search size={18} color={colors.mutedForeground} />
           <TextInput value={businessSearch} onChangeText={(value) => {
-            setBusinessSearch(value); setSelectedBusiness(null); setConfirmAssign(false);
+            if (writePending()) return;
+            invalidateAssignment(); setBusinessSearch(value); setSelectedBusiness(null);
           }} placeholder="ابحث باسم النشاط أو معرّفه"
             placeholderTextColor={colors.mutedForeground}
             className="flex-1 font-tajawal text-sm text-right"
@@ -305,7 +330,7 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
                 <Pressable key={category.id} accessibilityRole="button"
                   accessibilityState={{ selected: primaryId === category.id }}
                   disabled={!canAssign}
-                  onPress={() => { setPrimaryId(category.id); setConfirmAssign(false); }}
+                  onPress={() => { if (writePending()) return; invalidateAssignment(); setPrimaryId(category.id); }}
                   className={'rounded-xl border px-3 py-2 ' +
                     (primaryId === category.id ? (isDark ? 'border-[#FACC15] bg-[#422E12]' : 'border-[#FACC15] bg-[#FEF3C7]') : 'border-border')}>
                   <AppText className="text-xs font-tajawal-bold text-right">{category.name_ar}</AppText>
@@ -315,7 +340,8 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
             {canAssign && (
               <>
                 <TextInput multiline value={reason} onChangeText={(value) => {
-                  setReason(value); setConfirmAssign(false);
+                  if (writePending()) return;
+                  invalidateAssignment(); setReason(value);
                 }} placeholder="سبب اعتماد هذه التصنيفات (10 أحرف على الأقل)"
                   placeholderTextColor={colors.mutedForeground}
                   className="rounded-xl border border-border p-3 font-tajawal text-right"
@@ -325,7 +351,7 @@ export function CategoryManagement({ role }: { role: AdminRole | null }) {
                   detail={w06ErrorMessage(assign.error)} />}
                 <ToggleRow label="أؤكد استبدال تصنيفات هذا النشاط وتسجيل سبب القرار"
                   checked={confirmAssign} disabled={!validAssignment}
-                  onPress={() => setConfirmAssign((value) => !value)} />
+                  onPress={() => { if (writePending()) return; if (confirmAssign) invalidateAssignment(); else { assignmentConfirmation.arm(assignmentKey); setConfirmAssign(true); } }} />
                 <AppButton title={assign.isPending ? 'جارٍ الحفظ…' : 'اعتماد التصنيفات للنشاط'}
                   disabled={!validAssignment || !confirmAssign}
                   onPress={() => void saveAssignment()} />

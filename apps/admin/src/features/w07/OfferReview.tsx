@@ -6,6 +6,7 @@ import { useAdminOfferReview, useAdminDecideOffer, useAdminOfferAssets } from '@
 import { useTheme, useWowColors } from '@wow/theme';
 import { AppButton, AppText, Badge, Card } from '@wow/ui';
 import type { AdminRole } from '../auth/admin-access';
+import { createDecisionConfirmation } from './decision-confirmation';
 import {
   canSubmitW06Decision, W06Header, W06Message, W06AuthorityNotice, w06ErrorMessage,
 } from '../w06/W06Shared';
@@ -47,6 +48,7 @@ export function OfferReview({ id, role }: { id: string; role: AdminRole | null }
   const [decision, setDecision] = useState<Decision | null>(null);
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState(false);
+  const [confirmation] = useState(createDecisionConfirmation);
   const [reviewedAssetReceipt, setReviewedAssetReceipt] = useState<{ versionId: string; issuedAt: number } | null>(null);
   const data = isRecord(review.data) ? review.data : null;
   const version = asRecord(data?.version);
@@ -68,7 +70,9 @@ export function OfferReview({ id, role }: { id: string; role: AdminRole | null }
     mediaKeys, evidenceKeys, viewerIsReviewer,
   );
   const pending = version.review_status === 'pending';
-  const readyToDecide = viewerIsReviewer && pending && !mutation.isPending;
+  const exactScope = version.id === id && typeof business.id === 'string' &&
+    version.business_id === business.id && typeof offer.id === 'string' && version.offer_id === offer.id;
+  const readyToDecide = viewerIsReviewer && pending && exactScope && review.isSuccess && !review.isFetching && !mutation.isPending;
   const requiresEvidence = version.original_price !== null && version.original_price !== undefined ||
     version.is_clearance === true;
   const expectedAssets = mediaKeys.length + evidenceKeys.length;
@@ -89,7 +93,12 @@ export function OfferReview({ id, role }: { id: string; role: AdminRole | null }
   const validSubmission = readyToDecide && !!decision && reasonValid &&
     (decision !== 'approved' || validAssets);
 
+  const confirmationKey = JSON.stringify([id, business.id, offer.id, role, decision, trimmedReason,
+    expectedAssets, assetQuery.dataUpdatedAt, reviewedAssetReceipt?.versionId, reviewedAssetReceipt?.issuedAt]);
+
   const changeDecision = (value: Decision) => {
+    if (confirmation.isPending()) return;
+    confirmation.invalidate();
     setDecision(value);
     setReason('');
     setConfirming(false);
@@ -97,19 +106,23 @@ export function OfferReview({ id, role }: { id: string; role: AdminRole | null }
   };
 
   async function submit() {
-    if (!validSubmission || !confirming || !decision) return;
+    if (!validSubmission || !confirming || !decision || !confirmation.begin(confirmationKey)) return;
     if (decision === 'approved' && expectedAssets > 0 &&
         Date.now() - assetQuery.dataUpdatedAt >= 45_000) {
       setReviewedAssetReceipt(null);
       setConfirming(false);
       void assetQuery.refetch();
+      confirmation.finish();
       return;
     }
     try {
       await mutation.mutateAsync({ versionId: id, decision, reason: trimmedReason || null });
+      setConfirming(false);
       router.replace('/offer-review' as any);
     } catch {
       setConfirming(false);
+    } finally {
+      confirmation.finish();
     }
   }
 
@@ -206,7 +219,7 @@ export function OfferReview({ id, role }: { id: string; role: AdminRole | null }
                 <W06Message title="جارٍ التحقق من صلاحيات فتح المرفقات…" kind="info" />}
               {assetQuery.isError && <W06Message title="تعذر توقيع المرفقات بأمان"
                 detail="لا يمكن اعتماد النسخة قبل استكمال التحقق من المرفقات."
-                kind="error" retry={() => { setReviewedAssetReceipt(null); void assetQuery.refetch(); }} />}
+                kind="error" retry={() => { confirmation.invalidate(); setConfirming(false); setReviewedAssetReceipt(null); void assetQuery.refetch(); }} />}
               {viewerIsReviewer && assetQuery.isSuccess && assetQuery.data.map((item) => (
                 <AppButton key={item.kind + item.keyIndex} size="sm" variant="outline"
                   title={(item.kind === 'image' ? 'عرض صورة ' : 'فتح مستند ') + (item.keyIndex + 1)}
@@ -221,12 +234,15 @@ export function OfferReview({ id, role }: { id: string; role: AdminRole | null }
               ))}
               {viewerIsReviewer && expectedAssets > 0 &&
                 <AppButton title="تجديد الروابط المؤقتة" variant="outline" size="sm"
-                  onPress={() => { setReviewedAssetReceipt(null); void assetQuery.refetch(); }} />}
+                  onPress={() => { confirmation.invalidate(); setConfirming(false); setReviewedAssetReceipt(null); void assetQuery.refetch(); }} />}
               {viewerIsReviewer && assetQuery.isSuccess && expectedAssets > 0 && (
                 <Pressable accessibilityRole="checkbox"
                   accessibilityState={{ checked: reviewed }}
-                  onPress={() => setReviewedAssetReceipt(reviewed ? null :
-                    { versionId: id, issuedAt: assetQuery.dataUpdatedAt })}
+                  onPress={() => {
+                    if (confirmation.isPending()) return;
+                    confirmation.invalidate(); setConfirming(false);
+                    setReviewedAssetReceipt(reviewed ? null : { versionId: id, issuedAt: assetQuery.dataUpdatedAt });
+                  }}
                   className={'flex-row items-center gap-2 rounded-xl p-3 ' +
                     (isDark ? 'bg-[#422E12]' : 'bg-[#FEFCE8]')}>
                   <View className="rounded w-5 h-5 border border-[#A16207] items-center justify-center">
@@ -277,7 +293,8 @@ export function OfferReview({ id, role }: { id: string; role: AdminRole | null }
                     ))}
                   </View>
                   <TextInput multiline value={reason} onChangeText={(value) => {
-                    setReason(value); setConfirming(false);
+                    if (confirmation.isPending()) return;
+                    confirmation.invalidate(); setReason(value); setConfirming(false);
                   }} placeholder={decision === 'approved' ? 'ملاحظة اختيارية (حد أقصى 2000 حرف)' :
                     'سبب القرار مطلوب (5 أحرف على الأقل)'}
                     placeholderTextColor={colors.mutedForeground}
@@ -290,7 +307,11 @@ export function OfferReview({ id, role }: { id: string; role: AdminRole | null }
                   <Pressable accessibilityRole="checkbox"
                     accessibilityState={{ checked: confirming }}
                     disabled={!validSubmission}
-                    onPress={() => setConfirming((value) => !value)}
+                    onPress={() => {
+                      if (confirmation.isPending()) return;
+                      if (confirming) confirmation.invalidate(); else confirmation.arm(confirmationKey);
+                      setConfirming(!confirming);
+                    }}
                     className="flex-row gap-2 items-center rounded-xl border border-border p-3">
                     <View className="w-5 h-5 rounded border border-[#A16207] items-center justify-center">
                       {confirming && <ShieldCheck size={16} color="#A16207" />}
