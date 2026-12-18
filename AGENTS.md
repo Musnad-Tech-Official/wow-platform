@@ -18,9 +18,9 @@ These instructions apply to all three Expo applications and shared packages.
 - Never commit credentials, `.env` files, private data, dumps or service-role keys. Do not run mutations on an unverified database environment; schema changes require reviewed SQL and backup/restore evidence.
 - The repository's local simulated tests do **not** verify live RLS, grants, Storage isolation, production backups or deployment readiness. Live database testing belongs to `docs/database-test-runbook.md`.
 
-## Task-specific skills (Codex and Antigravity)
+## Task-specific engineering skills
 
-Skills live in `.agents/skills/` and are shared by both agents. Use only those applicable to the files being changed, not all skills on every task:
+Skills live in `.agents/skills/` and are available to execution agents. Use only those applicable to the files being changed, not all skills on every task:
 
 - When implementing a new or changed screen or shared UI control, follow `wow-screen-fidelity` before finalizing the interface.
 - When changing Clerk/Supabase authorization, query clients, RPCs, SQL, RLS or private media, follow `wow-data-security`.
@@ -49,3 +49,11 @@ bash scripts/verify-ui-v08.sh
 ```
 
 Also run relevant browser/native smoke checks, including RTL, keyboard focus, screen-reader labels and dark-theme contrast. Treat tests as evidence only for the behavior they actually exercise.
+
+## Task execution and handoff
+
+- Follow the supplied task ID, scope, acceptance criteria and verification instructions. Inspect relevant files only; request missing material requirements. No private documentation access is required by default.
+- Verify exact branch, baseline and working changes before editing; preserve unrelated work. Use isolated branches for concurrent changes. Do not force-push or bypass applicable merge checks.
+- The owner chooses execution actor, model and grouping. Independent review is required when requested or mandated by existing binding controls, including protected signed acceptance obligations; do not waive them.
+- Run relevant actual checks, including `pnpm lint`, `pnpm typecheck` and applicable package scripts. Preserve exact-revision evidence. Report task ID, changed paths, commit, checks passed/failed/not run and blockers. Static or simulated tests do not replace signed live acceptance.
+- No new spending, protected workflow dispatch, real-user changes or production release without applicable authority. Task completion is not release approval.
